@@ -2293,8 +2293,8 @@ public class MainForm : Form
 
                 var session = workstation.CurrentSession;
                 var startTime = session is null ? "--:--:--" : session.StartTime.ToString("HH:mm:ss");
-                var used = session is null ? "00:00" : TimeSpan.FromMinutes(session.MinutesElapsed).ToString(@"hh\:mm");
-                var remaining = session is null ? "00:00" : "00:00";
+                var used = FormatUsedSeconds(workstation);
+                var remaining = FormatRemainingTime(workstation);
                 var amount = session is null ? "0" : session.CostSoFar.ToString("N0");
                 var userName = session is null ? "" : session.MemberName ?? "Khách vãng lai";
 
@@ -2333,11 +2333,61 @@ public class MainForm : Form
         UpdateStatusBarMetrics();
     }
 
+    private static bool TryParseHms(string? text, out int totalSeconds)
+    {
+        totalSeconds = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var parts = text.Split(':');
+        if (parts.Length == 3
+            && int.TryParse(parts[0], out int h)
+            && int.TryParse(parts[1], out int m)
+            && int.TryParse(parts[2], out int s))
+        {
+            totalSeconds = h * 3600 + m * 60 + s;
+            return true;
+        }
+        return false;
+    }
+
+    private static string FormatDurationHms(int totalSeconds)
+    {
+        var safe = Math.Max(0, totalSeconds);
+        int h = safe / 3600;
+        int m = (safe % 3600) / 60;
+        int s = safe % 60;
+        return $"{h:D2}:{m:D2}:{s:D2}";
+    }
+
+    private static string FormatUsedSeconds(WorkstationDto workstation)
+    {
+        var session = workstation.CurrentSession;
+        if (session is null) return "00:00:00";
+        int secs = Math.Max(0, (int)(DateTime.Now - session.StartTime).TotalSeconds);
+        return FormatDurationHms(secs);
+    }
+
+    private static string FormatRemainingTime(WorkstationDto workstation)
+    {
+        var session = workstation.CurrentSession;
+        if (session is null || workstation.HourlyRate <= 0m)
+            return "00:00:00";
+
+        int usedSecs = Math.Max(0, (int)(DateTime.Now - session.StartTime).TotalSeconds);
+        int totalSecs = (int)Math.Floor((double)(session.MemberBalance / workstation.HourlyRate) * 3600.0);
+        int remainSecs = Math.Max(0, totalSecs - usedSecs);
+        return FormatDurationHms(remainSecs);
+    }
+
     private async Task RefreshWorkstationsListAsync()
     {
+        int? selectedWsId = dgvMachines.SelectedRows.Count > 0 && dgvMachines.SelectedRows[0].Tag is WorkstationSelection sel
+            ? sel.WorkstationId
+            : null;
+
         var workstations = await ApiClient.Instance.GetWorkstationsAsync();
         dgvMachines.Rows.Clear();
 
+        int rowToSelect = 0;
         foreach (var workstation in workstations)
         {
             var status = workstation.Status switch
@@ -2350,8 +2400,8 @@ public class MainForm : Form
 
             var session = workstation.CurrentSession;
             var startTime = session is null ? "--:--:--" : session.StartTime.ToString("HH:mm:ss");
-            var used = session is null ? "00:00" : TimeSpan.FromMinutes(session.MinutesElapsed).ToString(@"hh\:mm");
-            var remaining = session is null ? "00:00" : "00:00";
+            var used = FormatUsedSeconds(workstation);
+            var remaining = FormatRemainingTime(workstation);
             var amount = session is null ? "0" : session.CostSoFar.ToString("N0");
             var userName = session is null ? "" : session.MemberName ?? "Khách vãng lai";
 
@@ -2371,10 +2421,19 @@ public class MainForm : Form
                 ""
             });
             dgvMachines.Rows[rowIndex].Tag = new WorkstationSelection(workstation.Id, session?.SessionId ?? 0);
+            if (selectedWsId.HasValue && workstation.Id == selectedWsId.Value)
+            {
+                rowToSelect = rowIndex;
+            }
         }
 
-        if (dgvMachines.Rows.Count > 0)
-            dgvMachines.Rows[0].Selected = true;
+        FilterWorkstationsList();
+
+        if (dgvMachines.Rows.Count > 0 && rowToSelect < dgvMachines.Rows.Count && dgvMachines.Rows[rowToSelect].Visible)
+        {
+            dgvMachines.ClearSelection();
+            dgvMachines.Rows[rowToSelect].Selected = true;
+        }
     }
 
     private async Task RefreshDashboardAsync()
@@ -2448,26 +2507,45 @@ public class MainForm : Form
         timerClock.Tick += (s, e) =>
         {
             lblStatusLeft.Text = $"F1: Hỗ trợ | {DateTime.Now:dd.MM.yyyy} | HỘ KINH DOANH | Phone: 0762****240 | Email: k****@gmail.com";
-        };
-        timerClock.Start();
 
-        timerLiveCounters = new System.Windows.Forms.Timer { Interval = 60_000 };
-        timerLiveCounters.Tick += (s, e) =>
-        {
+            // Đếm thời gian trực tiếp từng giây trên bảng Máy trạm đồng bộ với Máy Khách
             foreach (DataGridViewRow row in dgvMachines.Rows)
             {
                 if (row.Cells["colStatus"].Value?.ToString() == "Đang sử dụng")
                 {
-                    if (TimeSpan.TryParse(row.Cells["colUsed"].Value?.ToString(), out var used))
+                    if (TryParseHms(row.Cells["colUsed"].Value?.ToString(), out int usedSec))
                     {
-                        row.Cells["colUsed"].Value = (used + TimeSpan.FromMinutes(1)).ToString(@"hh\:mm");
+                        row.Cells["colUsed"].Value = FormatDurationHms(usedSec + 1);
                     }
-                    if (TimeSpan.TryParse(row.Cells["colRemain"].Value?.ToString(), out var remain) && remain.TotalMinutes > 0)
+                    if (TryParseHms(row.Cells["colRemain"].Value?.ToString(), out int remSec) && remSec > 0)
                     {
-                        var newRemain = remain - TimeSpan.FromMinutes(1);
-                        row.Cells["colRemain"].Value = (newRemain > TimeSpan.Zero ? newRemain : TimeSpan.Zero).ToString(@"hh\:mm");
+                        row.Cells["colRemain"].Value = FormatDurationHms(remSec - 1);
                     }
                 }
+            }
+        };
+        timerClock.Start();
+
+        timerLiveCounters = new System.Windows.Forms.Timer { Interval = 6_000 };
+        timerLiveCounters.Tick += async (s, e) =>
+        {
+            if (selectedTab != 0 || _isLoadingMachines || cmsMachine.Visible)
+                return;
+
+            _isLoadingMachines = true;
+            try
+            {
+                await RefreshWorkstationsListAsync();
+                await RefreshDashboardAsync();
+                UpdateStatusBarMetrics();
+            }
+            catch
+            {
+                // Bỏ qua lỗi mạng tạm thời
+            }
+            finally
+            {
+                _isLoadingMachines = false;
             }
         };
         timerLiveCounters.Start();
@@ -2623,11 +2701,48 @@ public class MainForm : Form
         MessageBox.Show($"Chọn máy đích để chuyển phiên hoạt động từ [{name}]...", "Chuyển máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    private void LockWorkstation()
+    private async void LockWorkstation()
     {
         if (dgvMachines.SelectedRows.Count == 0) return;
-        var name = dgvMachines.SelectedRows[0].Cells["colName"].Value;
-        MessageBox.Show($"Đã gửi lệnh khóa màn hình bảo vệ tới máy [{name}].\n(Tính năng điều khiển từ xa qua client agent sẽ được tích hợp trong phiên bản tiếp theo.)", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+
+        if (workSelection.SessionId > 0)
+        {
+            var confirm = MessageBox.Show(
+                $"Xác nhận khóa máy [{name}] và kết thúc phiên chơi hiện tại?",
+                "Khóa máy trạm",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            try
+            {
+                await ApiClient.Instance.CloseSessionAsync(workSelection.SessionId);
+                await RefreshWorkstationsListAsync();
+                UpdateStatusBarMetrics();
+                MessageBox.Show($"Đã gửi lệnh khóa màn hình và kết thúc phiên cho máy [{name}].", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Không thể khóa máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        else if (workSelection.WorkstationId > 0)
+        {
+            try
+            {
+                await ApiClient.Instance.UpdateWorkstationStatusAsync(workSelection.WorkstationId, "MAINTENANCE");
+                await RefreshWorkstationsListAsync();
+                UpdateStatusBarMetrics();
+                MessageBox.Show($"Đã chuyển máy [{name}] sang trạng thái khóa bảo trì.", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Không thể khóa máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
     }
 
     private async void ShutdownWorkstation()

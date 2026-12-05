@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>V-T3 CyberZone | Tải App Máy Khách</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, #13254c 0%, #091022 65%, #050914 100%);
+      color: #e8eef8;
+      font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+    }
+    .brand-header {
+      padding: 14px 24px;
+      border-bottom: 1px solid rgba(76, 130, 214, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #58a6ff;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 42px auto;
+      padding: 0 20px;
+    }
+    .card {
+      background: rgba(16, 28, 52, 0.92);
+      border: 1px solid #28426b;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(23, 136, 255, 0.18);
+      color: #6cb6ff;
+      border: 1px solid rgba(23, 136, 255, 0.4);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      color: #ffffff;
+    }
+    p.desc {
+      margin: 0 0 22px;
+      color: #a9bad4;
+    }
+    label {
+      display: block;
+      margin-bottom: 16px;
+      color: #c2d1e8;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    input {
+      width: 100%;
+      margin-top: 6px;
+      padding: 11px 13px;
+      border-radius: 9px;
+      border: 1px solid #35507c;
+      background: #091224;
+      color: #ffffff;
+      font-size: 15px;
+    }
+    input:focus {
+      outline: none;
+      border-color: #2f8fff;
+    }
+    .hint {
+      display: block;
+      font-weight: 400;
+      font-size: 12.5px;
+      color: #7f95b8;
+      margin-top: 4px;
+    }
+    .btn-download {
+      width: 100%;
+      margin-top: 8px;
+      background: linear-gradient(135deg, #1788ff 0%, #0a64d0 100%);
+      color: #fff;
+      border: 0;
+      border-radius: 10px;
+      padding: 14px 18px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn-download:hover { opacity: 0.94; transform: translateY(-1px); }
+    .btn-download:disabled { opacity: 0.55; cursor: wait; transform: none; }
+    .steps {
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid #223659;
+      color: #adc0de;
+      font-size: 14px;
+    }
+    .steps ol { margin: 8px 0 0; padding-left: 20px; }
+    .steps li { margin-bottom: 6px; }
+    .msg { margin-top: 12px; font-weight: 600; min-height: 22px; }
+    .msg.error { color: #ff8080; }
+    .msg.ok { color: #7ae5a4; }
+  </style>
+</head>
+<body>
+  <header class="brand-header">
+    <div class="brand-title">⚡ V-T3 CYBERZONE</div>
+    <div style="color:#8ea4c8;font-size:13px;">Cổng tải phần mềm Máy Trạm</div>
+  </header>
+
+  <main class="wrap">
+    <section class="card">
+      <span class="badge">CLIENT LOCK AGENT</span>
+      <h1>Tải App Máy Khách (Hội Viên)</h1>
+      <p class="desc">
+        Tải gói phần mềm dành cho máy trạm khách hàng. Khi khởi chạy, máy sẽ tự động khóa màn hình và yêu cầu đăng nhập bằng tài khoản hội viên đã được tạo trên phần mềm quản lý.
+      </p>
+
+      <label>
+        Mã máy trạm (Tùy chọn)
+        <input id="machineCode" maxlength="20" placeholder="VD: VT3-MAY01 (Để trống sẽ tự lấy tên máy tính)">
+        <span class="hint">Giúp hiển thị đúng tên máy trên màn hình Thu ngân / Quản lý.</span>
+      </label>
+
+      <label>
+        Địa chỉ kết nối Server
+        <input id="serverUrl" required>
+        <span class="hint">Đã được điền tự động theo địa chỉ mạng LAN của Server.</span>
+      </label>
+
+      <button id="btnDownload" class="btn-download">⬇️ Tải về VT3CyberZone-MayKhach.zip</button>
+      <div id="statusMsg" class="msg"></div>
+
+      <div class="steps">
+        <strong>Hướng dẫn chạy trên máy khách:</strong>
+        <ol>
+          <li>Giải nén file <code>VT3CyberZone-MayKhach.zip</code> vừa tải về.</li>
+          <li>Mở thư mục giải nén và chạy <code>VT3CyberZone.Client.exe</code> (hoặc <code>Chay-May-Khach.bat</code>).</li>
+          <li>Màn hình sẽ khóa lại và chỉ mở khóa khi đăng nhập tài khoản hội viên hợp lệ còn số dư.</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const serverInput = document.getElementById("serverUrl");
+    const machineInput = document.getElementById("machineCode");
+    const btnDownload = document.getElementById("btnDownload");
+    const statusMsg = document.getElementById("statusMsg");
+
+    serverInput.value = window.location.origin;
+    fetch("/api/client/server-info")
+      .then(r => r.ok ? r.json() : null)
+      .then(info => {
+        if (info?.suggestedServerUrl && (location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+          serverInput.value = info.suggestedServerUrl;
+        }
+      })
+      .catch(() => {});
+
+    btnDownload.addEventListener("click", async () => {
+      statusMsg.className = "msg";
+      statusMsg.textContent = "Đang đóng gói bộ cài đặt kèm cấu hình Server...";
+      btnDownload.disabled = true;
+      try {
+        const params = new URLSearchParams({
+          serverUrl: serverInput.value.trim(),
+          machineCode: machineInput.value.trim()
+        });
+        const res = await fetch(`/api/client/download?${params.toString()}`);
+        if (!res.ok) {
+          const err = await res.json().catch(() => null);
+          throw new Error(err?.message || `Lỗi tải xuống (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "VT3CyberZone-MayKhach.zip";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        statusMsg.className = "msg ok";
+        statusMsg.textContent = "Đã tải xuống thành công! Hãy giải nén và chạy VT3CyberZone.Client.exe.";
+      } catch (e) {
+        statusMsg.className = "msg error";
+        statusMsg.textContent = e.message;
+      } finally {
+        btnDownload.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

@@ -29,3 +29,4 @@ if %errorlevel% neq 0 (
 echo Dang mo ung dung Desktop...
 cd "%~dp0src\VT3CyberZone.Desktop"
 %DOTNET_CMD% run
+pause

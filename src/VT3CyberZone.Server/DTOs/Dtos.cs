@@ -163,3 +163,57 @@ public record TransactionDto(
 );
 
 public record TransactionPage(int Total, List<TransactionDto> Data);
+
+// ─── Client Machine (App Máy Khách) ───────────────────────────────────────────
+public record ClientRegisterMachineRequest(string MachineCode, string? IpAddress);
+
+public record ClientMachineInfoResponse(
+    int WorkstationId,
+    string MachineCode,
+    string GroupName,
+    decimal HourlyRate,
+    string Status
+);
+
+public record ClientLoginRequest(
+    string Username,
+    string Password,
+    string MachineCode,
+    string? IpAddress
+);
+
+public record ClientSessionStateDto(
+    string Token,
+    int SessionId,
+    int WorkstationId,
+    string MachineCode,
+    string GroupName,
+    decimal HourlyRate,
+    int UserId,
+    string Username,
+    string? FullName,
+    decimal InitialBalance,
+    decimal CostSoFar,
+    decimal RemainingBalance,
+    DateTime StartTime,
+    int ElapsedSeconds,
+    int RemainingSeconds
+);
+
+public record ClientHeartbeatRequest(int SessionId, int WorkstationId);
+
+public record ClientHeartbeatResponse(
+    bool Active,
+    string? Reason,
+    string? Message,
+    decimal InitialBalance,
+    decimal CostSoFar,
+    decimal RemainingBalance,
+    int ElapsedSeconds,
+    int RemainingSeconds,
+    decimal HourlyRate
+);
+
+public record ClientLogoutRequest(int SessionId);
+
+public record ClientAdminExitRequest(string Username, string Password, string? MachineCode);

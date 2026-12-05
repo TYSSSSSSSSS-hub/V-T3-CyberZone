@@ -111,6 +111,7 @@ app.MapGet("/health", async (AppDbContext db) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
 app.MapGet("/admin", () => Results.Redirect("/admin.html"));
 app.MapGet("/shop", () => Results.Redirect("/shop.html"));
+app.MapGet("/client", () => Results.Redirect("/client.html"));
 
 app.MapControllers();
 app.MapHub<CyberHub>("/hubs/cyber").RequireAuthorization();

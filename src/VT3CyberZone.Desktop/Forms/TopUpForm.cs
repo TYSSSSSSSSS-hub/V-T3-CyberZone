@@ -38,7 +38,7 @@ public sealed class TopUpForm : Form
     private void InitializeComponent()
     {
         Text = "【 Nạp tiền [Hội viên ONLINE] 】";
-        ClientSize = new Size(528, 280);
+        ClientSize = new Size(528, 316);
         MinimumSize = Size;
         MaximumSize = Size;
         StartPosition = FormStartPosition.CenterParent;
@@ -120,10 +120,70 @@ public sealed class TopUpForm : Form
             Text = "0"
         };
 
+        var lblHourPreview = new Label
+        {
+            Text = "⏱️ Quy đổi: +00:00 giờ (10,000 đ/h)",
+            Location = new Point(12, 128),
+            Size = new Size(270, 20),
+            ForeColor = Color.FromArgb(0, 95, 185),
+            Font = new Font("Segoe UI Semibold", 8.75f, FontStyle.Bold)
+        };
+
+        // Nút chọn nhanh theo Số Giờ chơi (+30p, +1h, +2h, +5h)
+        var hourPresets = new (string Label, int Amount)[]
+        {
+            ("+30p", 5000),
+            ("+1 Giờ", 10000),
+            ("+2 Giờ", 20000),
+            ("+5 Giờ", 50000)
+        };
+        for (int i = 0; i < hourPresets.Length; i++)
+        {
+            int amt = hourPresets[i].Amount;
+            var btnHr = new Button
+            {
+                Text = hourPresets[i].Label,
+                Location = new Point(12 + i * 69, 152),
+                Size = new Size(63, 28),
+                BackColor = Color.FromArgb(224, 238, 255),
+                ForeColor = Color.FromArgb(10, 70, 150),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnHr.FlatAppearance.BorderColor = Color.FromArgb(150, 190, 235);
+            btnHr.Click += (_, _) =>
+            {
+                var clean = txtAmount.Text.Replace(",", "").Replace(".", "").Trim();
+                decimal cur = 0;
+                decimal.TryParse(clean, out cur);
+                cur += amt;
+                txtAmount.Text = $"{cur:N0}";
+                txtAmount.Focus();
+                txtAmount.SelectionStart = txtAmount.Text.Length;
+            };
+            Controls.Add(btnHr);
+        }
+
+        txtAmount.TextChanged += (_, _) =>
+        {
+            var clean = txtAmount.Text.Replace(",", "").Replace(".", "").Trim();
+            if (decimal.TryParse(clean, out decimal val) && val > 0)
+            {
+                int totalMins = (int)Math.Floor((double)(val / 10000m) * 60.0);
+                lblHourPreview.Text = $"⏱️ Quy đổi: +{totalMins / 60:D2}:{totalMins % 60:D2} giờ (Standard 10k/h)";
+            }
+            else
+            {
+                lblHourPreview.Text = "⏱️ Quy đổi: +00:00 giờ (Standard 10k/h)";
+            }
+        };
+        Controls.Add(lblHourPreview);
+
         // ── 2. Nút hành động Nạp Tiền (Góc dưới trái) ─────────────────────────
         btnTopUp = new Button
         {
-            Location = new Point(12, 146),
+            Location = new Point(12, 190),
             Size = new Size(270, 52),
             BackColor = Color.White,
             FlatStyle = FlatStyle.Flat,
