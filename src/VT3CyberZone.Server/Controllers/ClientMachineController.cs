@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.IO.Compression;
 using System.Net;
@@ -14,6 +13,7 @@ using VT3CyberZone.Server.Data;
 using VT3CyberZone.Server.DTOs;
 using VT3CyberZone.Server.Models;
 using VT3CyberZone.Server.Security;
+using VT3CyberZone.Server.Services;
 
 namespace VT3CyberZone.Server.Controllers;
 
@@ -24,11 +24,11 @@ public class ClientMachineController(
     IConfiguration config,
     IWebHostEnvironment environment) : ControllerBase
 {
-    private static readonly ConcurrentDictionary<int, DateTime> WorkstationLastSeenUtc = new();
+    public record ClientChatSendRequest(string Message);
+    public record ClientRedeemCardRequest(string PinCode);
 
     public static bool IsWorkstationLive(int workstationId)
-        => WorkstationLastSeenUtc.TryGetValue(workstationId, out var seen)
-           && (DateTime.UtcNow - seen).TotalSeconds <= 30;
+        => WorkstationCommandCenter.IsLive(workstationId);
 
     [AllowAnonymous]
     [HttpGet("server-info")]
@@ -58,6 +58,19 @@ public class ClientMachineController(
             .Include(w => w.Group)
             .FirstOrDefaultAsync(w => w.MachineCode == machineCode);
 
+        // Nếu máy này trước đó từng kết nối bằng tên Hostname cũ cùng IP, tự cập nhật sang tên User Windows mới
+        if (workstation is null && !string.IsNullOrWhiteSpace(ipAddress) && ipAddress is not ("127.0.0.1" or "::1"))
+        {
+            var sameIpWs = await db.Workstations
+                .Include(w => w.Group)
+                .FirstOrDefaultAsync(w => w.IpAddress == ipAddress);
+            if (sameIpWs is not null && !WorkstationCommandCenter.IsLive(sameIpWs.Id))
+            {
+                sameIpWs.MachineCode = machineCode;
+                workstation = sameIpWs;
+            }
+        }
+
         if (workstation is null)
         {
             var shop = await db.CafeShops
@@ -82,6 +95,7 @@ public class ClientMachineController(
             };
             db.Workstations.Add(workstation);
             await db.SaveChangesAsync();
+            WorkstationCommandCenter.AddLog(machineCode, $"Máy trạm mới kết nối ({ipAddress})", "INFO");
         }
         else
         {
@@ -96,14 +110,16 @@ public class ClientMachineController(
             await db.SaveChangesAsync();
         }
 
-        WorkstationLastSeenUtc[workstation.Id] = DateTime.UtcNow;
+        WorkstationCommandCenter.MarkSeen(workstation.Id);
+        var pendingCmds = WorkstationCommandCenter.DequeuePendingCommands(workstation.MachineCode);
 
         return Ok(new ClientMachineInfoResponse(
             workstation.Id,
             workstation.MachineCode,
             workstation.Group.GroupName,
             workstation.Group.HourlyRate,
-            workstation.Status.ToString()));
+            workstation.Status.ToString(),
+            pendingCmds));
     }
 
     [AllowAnonymous]
@@ -167,7 +183,6 @@ public class ClientMachineController(
             });
         }
 
-        // Kiểm tra phiên đang mở của tài khoản ở máy khác
         var otherSessions = await db.UsageSessions
             .Include(s => s.Workstation)
             .Where(s => s.UserId == user.Id && s.Status == SessionStatus.ACTIVE && s.WorkstationId != workstation.Id)
@@ -184,7 +199,6 @@ public class ClientMachineController(
                 });
             }
 
-            // Đóng phiên cũ bị treo (ví dụ mất điện hoặc dữ liệu mẫu) không trừ lố tiền
             other.Status = SessionStatus.CLOSED;
             other.EndTime = DateTime.Now;
             if (other.Workstation.Status == WorkstationStatus.IN_USE)
@@ -193,7 +207,6 @@ public class ClientMachineController(
             }
         }
 
-        // Kiểm tra phiên hiện có ngay trên máy trạm này
         var existingMachineSession = await db.UsageSessions
             .FirstOrDefaultAsync(s => s.WorkstationId == workstation.Id && s.Status == SessionStatus.ACTIVE);
 
@@ -216,7 +229,6 @@ public class ClientMachineController(
         var hourlyRate = workstation.Group.HourlyRate > 0 ? workstation.Group.HourlyRate : 10_000m;
         var now = DateTime.Now;
 
-        // Nếu thu ngân vừa mở sẵn phiên cho đúng hội viên này trên máy này trong vòng 30 phút thì nối tiếp phiên
         UsageSession activeSession;
         int elapsedSeconds = 0;
         decimal costSoFar = 0m;
@@ -225,7 +237,6 @@ public class ClientMachineController(
         {
             if ((now - existingMachineSession.StartTime).TotalHours > 12 && !IsWorkstationLive(workstation.Id))
             {
-                // Phiên mẫu cũ bị treo nhiều ngày -> làm mới giờ bắt đầu
                 existingMachineSession.StartTime = now;
                 existingMachineSession.TotalCost = 0m;
             }
@@ -249,7 +260,6 @@ public class ClientMachineController(
         var remainingBalance = user.Balance - costSoFar;
         var remainingSeconds = (int)Math.Floor((double)(remainingBalance / hourlyRate) * 3600.0);
 
-        // Kiểm tra số dư > 0 và đủ thời gian chơi (tối thiểu 60 giây = 1 phút)
         if (user.Balance <= 0m || remainingBalance <= 0m || remainingSeconds < 60)
         {
             if (existingMachineSession is not null)
@@ -276,7 +286,8 @@ public class ClientMachineController(
         workstation.IpAddress = ipAddress;
         await db.SaveChangesAsync();
 
-        WorkstationLastSeenUtc[workstation.Id] = DateTime.UtcNow;
+        WorkstationCommandCenter.MarkSeen(workstation.Id);
+        WorkstationCommandCenter.AddLog(workstation.MachineCode, $"Hội viên [{user.Username}] đăng nhập mở khóa máy", "INFO", user.Username);
 
         var token = GenerateMemberJwt(user, activeSession.Id, workstation.Id);
 
@@ -306,7 +317,12 @@ public class ClientMachineController(
         if (!int.TryParse(userIdStr, out var userId))
             return Unauthorized();
 
-        WorkstationLastSeenUtc[request.WorkstationId] = DateTime.UtcNow;
+        WorkstationCommandCenter.MarkSeen(request.WorkstationId);
+
+        var ws = await db.Workstations.AsNoTracking().FirstOrDefaultAsync(w => w.Id == request.WorkstationId);
+        var pendingCommands = ws is not null
+            ? WorkstationCommandCenter.DequeuePendingCommands(ws.MachineCode)
+            : [];
 
         var session = await db.UsageSessions
             .Include(s => s.User)
@@ -314,18 +330,19 @@ public class ClientMachineController(
             .ThenInclude(w => w.Group)
             .FirstOrDefaultAsync(s => s.Id == request.SessionId && s.UserId == userId);
 
-        if (session is null || session.Status != SessionStatus.ACTIVE || session.User is null)
+        if (session is null || session.Status != SessionStatus.ACTIVE || session.User is null || session.WorkstationId != request.WorkstationId)
         {
             return Ok(new ClientHeartbeatResponse(
                 Active: false,
                 Reason: "SESSION_CLOSED",
-                Message: "Phiên chơi đã kết thúc. Vui lòng đăng nhập lại.",
+                Message: "Phiên chơi đã kết thúc hoặc đã chuyển sang máy khác.",
                 InitialBalance: 0m,
                 CostSoFar: 0m,
                 RemainingBalance: 0m,
                 ElapsedSeconds: 0,
                 RemainingSeconds: 0,
-                HourlyRate: 0m));
+                HourlyRate: 0m,
+                Commands: pendingCommands));
         }
 
         if (session.User.Status == UserStatus.LOCKED || session.Workstation.Status == WorkstationStatus.MAINTENANCE)
@@ -340,7 +357,8 @@ public class ClientMachineController(
                 RemainingBalance: session.User.Balance,
                 ElapsedSeconds: 0,
                 RemainingSeconds: 0,
-                HourlyRate: session.Workstation.Group.HourlyRate));
+                HourlyRate: session.Workstation.Group.HourlyRate,
+                Commands: pendingCommands));
         }
 
         var now = DateTime.Now;
@@ -353,6 +371,7 @@ public class ClientMachineController(
         if (remainingBalance <= 0m || remainingSeconds <= 0)
         {
             await SettleAndCloseSessionAsync(session, now, forceExhaustBalance: true);
+            WorkstationCommandCenter.AddLog(session.Workstation.MachineCode, $"Hết giờ chơi — Tự động khóa máy [{session.User.Username}]", "WARNING", "System");
             return Ok(new ClientHeartbeatResponse(
                 Active: false,
                 Reason: "OUT_OF_BALANCE",
@@ -362,7 +381,8 @@ public class ClientMachineController(
                 RemainingBalance: 0m,
                 ElapsedSeconds: elapsedSeconds,
                 RemainingSeconds: 0,
-                HourlyRate: hourlyRate));
+                HourlyRate: hourlyRate,
+                Commands: pendingCommands));
         }
 
         session.TotalCost = costSoFar;
@@ -381,7 +401,8 @@ public class ClientMachineController(
             RemainingBalance: remainingBalance,
             ElapsedSeconds: elapsedSeconds,
             RemainingSeconds: remainingSeconds,
-            HourlyRate: hourlyRate));
+            HourlyRate: hourlyRate,
+            Commands: pendingCommands));
     }
 
     [Authorize(Roles = "MEMBER")]
@@ -404,6 +425,8 @@ public class ClientMachineController(
         }
 
         await SettleAndCloseSessionAsync(session, DateTime.Now);
+        WorkstationCommandCenter.AddLog(session.Workstation.MachineCode, $"Hội viên [{session.User?.Username}] đăng xuất khóa máy", "INFO", session.User?.Username ?? "Member");
+
         return Ok(new
         {
             message = "Đã đăng xuất và khóa máy",
@@ -439,6 +462,209 @@ public class ClientMachineController(
         return Ok(new { message = "Đổi mật khẩu thành công!" });
     }
 
+    [Authorize(Roles = "MEMBER")]
+    [HttpPost("verify-password")]
+    public async Task<IActionResult> VerifyMemberPassword([FromBody] LoginRequest request)
+    {
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userIdStr, out var userId))
+            return Unauthorized();
+
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+        if (user is null || string.IsNullOrEmpty(request.Password) || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+            return Unauthorized(new { message = "Mật khẩu mở khóa không đúng." });
+
+        return Ok(new { verified = true });
+    }
+
+    [Authorize(Roles = "MEMBER")]
+    [HttpPost("redeem-card")]
+    public async Task<IActionResult> RedeemPrepaidCard([FromBody] ClientRedeemCardRequest request)
+    {
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userIdStr, out var userId))
+            return Unauthorized();
+
+        if (string.IsNullOrWhiteSpace(request.PinCode))
+            return BadRequest(new { message = "Vui lòng nhập mã PIN thẻ nạp." });
+
+        var shopId = User.GetCafeShopId();
+        var pin = PrepaidCardsController.NormalizePin(request.PinCode);
+        var card = await db.PrepaidCards.FirstOrDefaultAsync(c => c.CafeShopId == shopId && c.PinCode == pin);
+
+        if (card is null)
+            return NotFound(new { message = "Mã PIN thẻ nạp không chính xác." });
+        if (card.Status == PrepaidCardStatus.USED)
+            return BadRequest(new { message = "Mã thẻ này đã được sử dụng." });
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.CafeShopId == shopId);
+        if (user is null)
+            return Unauthorized();
+
+        card.Status = PrepaidCardStatus.USED;
+        card.UsedByUserId = user.Id;
+        card.UsedAt = DateTime.Now;
+        user.Balance += card.Amount;
+
+        var transCode = $"VT3C-{Guid.NewGuid():N}"[..25];
+        db.Transactions.Add(new Transaction
+        {
+            TransCode = transCode,
+            CafeShopId = shopId,
+            UserId = user.Id,
+            Type = TransactionType.TOP_UP,
+            Amount = card.Amount,
+            CreatedAt = DateTime.Now
+        });
+
+        await db.SaveChangesAsync();
+        WorkstationCommandCenter.AddLog(user.Username, $"Hội viên tự nạp thẻ {card.SerialCode} (+{card.Amount:N0} đ)", "INFO", user.Username);
+
+        return Ok(new TopUpResponse(user.Balance, transCode, $"Nạp thành công +{card.Amount:N0} đ vào tài khoản!"));
+    }
+
+    [Authorize(Roles = "MEMBER")]
+    [HttpGet("chat")]
+    public IActionResult GetChatHistory([FromQuery] string machineCode)
+    {
+        var code = NormalizeMachineCode(machineCode, null);
+        return Ok(WorkstationCommandCenter.GetChatMessages(code));
+    }
+
+    [Authorize(Roles = "MEMBER")]
+    [HttpPost("chat")]
+    public IActionResult SendChat([FromBody] ClientChatSendRequest request, [FromQuery] string machineCode)
+    {
+        if (string.IsNullOrWhiteSpace(request.Message))
+            return BadRequest(new { message = "Nội dung tin nhắn trống." });
+
+        var code = NormalizeMachineCode(machineCode, null);
+        var username = User.Identity?.Name ?? "Hội viên";
+        var entry = WorkstationCommandCenter.AddChatMessage(code, username, isFromStaff: false, request.Message);
+        return Ok(entry);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("screenshot")]
+    public IActionResult UploadScreenshot([FromBody] ClientScreenshotUploadRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.MachineCode) || string.IsNullOrWhiteSpace(request.Base64Jpeg))
+            return BadRequest(new { message = "Thiếu dữ liệu ảnh chụp màn hình." });
+
+        var code = NormalizeMachineCode(request.MachineCode, null);
+        WorkstationCommandCenter.SaveScreenshot(code, request.Base64Jpeg);
+        return Ok(new { saved = true });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("security-ban")]
+    public async Task<IActionResult> ReportSecurityViolationAndBan([FromBody] ClientSecurityViolationRequest request)
+    {
+        var code = NormalizeMachineCode(request.MachineCode, null);
+        var toolLabel = string.IsNullOrWhiteSpace(request.DetectedTool) ? "UnknownTool" : request.DetectedTool.Trim();
+        var reasonLabel = string.IsNullOrWhiteSpace(request.Reason) ? "Can thiệp trái phép hệ thống" : request.Reason.Trim();
+
+        User? targetMember = null;
+
+        // 1. Ưu tiên xác định hội viên từ JWT nếu có
+        var claimUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (int.TryParse(claimUserId, out var jwtUserId))
+        {
+            targetMember = await db.Users.FirstOrDefaultAsync(u => u.Id == jwtUserId && u.Role == UserRole.MEMBER);
+        }
+
+        // 2. Hoặc xác định từ phiên đang mở (ACTIVE) trên máy trạm đó (dành cho Guardian Watchdog khi tiến trình chính bị can thiệp)
+        var workstation = await db.Workstations.FirstOrDefaultAsync(w => w.MachineCode == code);
+        if (targetMember is null)
+        {
+            UsageSession? activeSession = null;
+            if (request.SessionId.HasValue && request.SessionId.Value > 0)
+            {
+                activeSession = await db.UsageSessions
+                    .Include(s => s.User)
+                    .FirstOrDefaultAsync(s => s.Id == request.SessionId.Value);
+            }
+
+            if (activeSession is null && workstation is not null)
+            {
+                activeSession = await db.UsageSessions
+                    .Include(s => s.User)
+                    .Where(s => s.WorkstationId == workstation.Id && s.Status == SessionStatus.ACTIVE)
+                    .OrderByDescending(s => s.StartTime)
+                    .FirstOrDefaultAsync();
+            }
+
+            if (activeSession?.User is { Role: UserRole.MEMBER } sessionMember)
+            {
+                targetMember = sessionMember;
+            }
+        }
+
+        if (targetMember is null)
+        {
+            WorkstationCommandCenter.AddLog(
+                code,
+                $"[ANTI-BAN] Đã chặn phần mềm gian lận [{toolLabel}] tại màn hình khóa ({reasonLabel})",
+                "ERROR",
+                "ANTI-BAN");
+
+            return Ok(new ClientSecurityViolationResponse(
+                AccountDeleted: false,
+                DeletedUsername: null,
+                Message: $"⛔ Đã chặn phần mềm can thiệp trái phép ({toolLabel})!"));
+        }
+
+        var deletedUsername = targetMember.Username;
+        var now = DateTime.Now;
+
+        // Đóng toàn bộ phiên đang mở của tài khoản vi phạm và đưa máy trạm về trạng thái chờ
+        var memberSessions = await db.UsageSessions
+            .Include(s => s.Workstation)
+            .Where(s => s.UserId == targetMember.Id)
+            .ToListAsync();
+
+        foreach (var s in memberSessions)
+        {
+            if (s.Status == SessionStatus.ACTIVE)
+            {
+                s.Status = SessionStatus.CLOSED;
+                s.EndTime = now;
+                if (s.Workstation.Status == WorkstationStatus.IN_USE)
+                {
+                    s.Workstation.Status = WorkstationStatus.IDLE;
+                }
+            }
+            s.UserId = null;
+        }
+
+        if (workstation is not null && workstation.Status == WorkstationStatus.IN_USE)
+        {
+            workstation.Status = WorkstationStatus.IDLE;
+        }
+
+        // Gỡ liên kết khóa ngoại trước khi xóa vĩnh viễn tài khoản khỏi bảng users
+        await db.Transactions.Where(t => t.UserId == targetMember.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UserId, (int?)null));
+        await db.Orders.Where(o => o.UserId == targetMember.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UserId, (int?)null));
+        await db.PrepaidCards.Where(c => c.UsedByUserId == targetMember.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedByUserId, (int?)null));
+
+        db.Users.Remove(targetMember);
+        await db.SaveChangesAsync();
+
+        WorkstationCommandCenter.AddLog(
+            code,
+            $"⛔ [ANTI-BAN] Phát hiện [{deletedUsername}] sử dụng [{toolLabel}] ({reasonLabel}) -> ĐÃ XÓA VĨNH VIỄN TÀI KHOẢN KHỎI DỮ LIỆU!",
+            "ERROR",
+            "ANTI-BAN");
+
+        return Ok(new ClientSecurityViolationResponse(
+            AccountDeleted: true,
+            DeletedUsername: deletedUsername,
+            Message: $"⛔ PHÁT HIỆN PHẦN MỀM GIAN LẬN ({toolLabel})! Tài khoản [{deletedUsername}] đã bị xóa vĩnh viễn khỏi hệ thống."));
+    }
+
     [AllowAnonymous]
     [HttpPost("admin-exit")]
     public async Task<IActionResult> VerifyAdminExit([FromBody] ClientAdminExitRequest request)
@@ -466,7 +692,7 @@ public class ClientMachineController(
                     ws.Status = WorkstationStatus.OFFLINE;
                     await db.SaveChangesAsync();
                 }
-                WorkstationLastSeenUtc.TryRemove(ws.Id, out _);
+                WorkstationCommandCenter.RemoveSeen(ws.Id);
             }
         }
 
@@ -584,6 +810,19 @@ public class ClientMachineController(
             .Include(w => w.Group)
             .FirstOrDefaultAsync(w => w.MachineCode == machineCode);
 
+        // Nếu máy này trước đó từng kết nối bằng tên Hostname cũ cùng IP, tự cập nhật sang tên User Windows mới
+        if (workstation is null && !string.IsNullOrWhiteSpace(ipAddress) && ipAddress is not ("127.0.0.1" or "::1"))
+        {
+            var sameIpWs = await db.Workstations
+                .Include(w => w.Group)
+                .FirstOrDefaultAsync(w => w.IpAddress == ipAddress);
+            if (sameIpWs is not null && !WorkstationCommandCenter.IsLive(sameIpWs.Id))
+            {
+                sameIpWs.MachineCode = machineCode;
+                workstation = sameIpWs;
+            }
+        }
+
         if (workstation is null)
         {
             var group = await EnsureDefaultGroupAsync(cafeShopId);
@@ -680,19 +919,19 @@ public class ClientMachineController(
     {
         var cleaned = new string((rawCode ?? string.Empty)
             .Trim()
-            .ToUpperInvariant()
-            .Where(c => char.IsLetterOrDigit(c) || c is '-' or '_')
-            .ToArray());
+            .Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or ' ')
+            .ToArray())
+            .Trim();
 
         if (string.IsNullOrWhiteSpace(cleaned))
         {
             var suffix = !string.IsNullOrWhiteSpace(fallbackIp)
                 ? fallbackIp.Split('.').LastOrDefault() ?? "01"
                 : "01";
-            cleaned = $"VT3-PC{suffix}";
+            cleaned = $"User-{suffix}";
         }
 
-        return cleaned.Length <= 20 ? cleaned : cleaned[..20];
+        return cleaned.Length <= 50 ? cleaned : cleaned[..50];
     }
 
     private string? ResolveClientBuildDirectory()

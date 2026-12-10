@@ -22,6 +22,7 @@ internal sealed class SessionBarForm : Form
     private bool _hideBalance;
     private bool _isClosingSession;
     private bool _allowClose;
+    private bool _inTempLock;
 
     private int _elapsedSeconds;
     private int _remainingSeconds;
@@ -41,7 +42,6 @@ internal sealed class SessionBarForm : Form
     private Rectangle _rectEyeBtn;
     private Rectangle _rectTopUpBtn;
     private Rectangle _rectChatBtn;
-    private Rectangle _rectFoodBtn;
 
     private readonly Point _pinnedLocation;
     private string? _hoveredZone;
@@ -118,18 +118,10 @@ internal sealed class SessionBarForm : Form
 
     private static string ExtractMachineNumber(string machineCode)
     {
-        var digits = new string(machineCode.Where(char.IsDigit).ToArray());
-        if (!string.IsNullOrWhiteSpace(digits))
-        {
-            // Bỏ tiền tố "3" trong "VT3" nếu mã có dạng VT3-MAY05
-            var afterVt3 = machineCode.StartsWith("VT3", StringComparison.OrdinalIgnoreCase)
-                ? new string(machineCode[3..].Where(char.IsDigit).ToArray())
-                : digits;
-            if (!string.IsNullOrWhiteSpace(afterVt3))
-                return afterVt3.PadLeft(2, '0');
-            return digits.PadLeft(2, '0');
-        }
-        return machineCode.Length <= 4 ? machineCode : machineCode[^2..];
+        if (string.IsNullOrWhiteSpace(machineCode))
+            return "--";
+        var trimmed = machineCode.Trim();
+        return trimmed.Length <= 12 ? trimmed : trimmed[..11] + "…";
     }
 
     private void ComputeHitRegions()
@@ -149,16 +141,16 @@ internal sealed class SessionBarForm : Form
         _rectEyeBtn = new Rectangle(26, 506, 36, 36);
         _rectTopUpBtn = new Rectangle(206, 504, 132, 42);
 
-        // Bottom Bar: (0, Height - 68, Width, 68)
+        // Bottom Bar: (0, Height - 68, Width, 68) — Chỉ giữ nút Giao tiếp căn giữa
         int bottomY = Height - 66;
-        _rectChatBtn = new Rectangle(96, bottomY + 4, 76, 58);
-        _rectFoodBtn = new Rectangle(196, bottomY + 4, 76, 58);
+        _rectChatBtn = new Rectangle((Width - 96) / 2, bottomY + 4, 96, 58);
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         ApplyRoundedFormRegion(14);
+        AntiCheatGuard.ViolationDetected += OnSecurityViolationDetected;
         _tickTimer.Start();
         _heartbeatTimer.Start();
     }
@@ -178,10 +170,30 @@ internal sealed class SessionBarForm : Form
             return;
         }
 
+        AntiCheatGuard.ViolationDetected -= OnSecurityViolationDetected;
         _tickTimer.Stop();
         _heartbeatTimer.Stop();
         _shieldIcon?.Dispose();
         base.OnFormClosing(e);
+    }
+
+    private void OnSecurityViolationDetected(SecurityViolationEvent ev)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed)
+                {
+                    TriggerRelock(ev.ServerMessage);
+                }
+            });
+        }
+        catch
+        {
+            // Ignore invoke during disposal
+        }
     }
 
     // ── BỘ ĐẾM NGƯỢC THỜI GIAN THỰC & TỰ KHÓA KHI VỀ 0 ──────────────────────
@@ -189,6 +201,15 @@ internal sealed class SessionBarForm : Form
     {
         if (_isClosingSession)
             return;
+
+        // Chống các công cụ pywin32 can thiệp ẩn cửa sổ (SW_HIDE) trái phép
+        if (!Visible && !_inTempLock)
+        {
+            Show();
+            TopMost = true;
+            _ = AntiCheatGuard.TriggerSecurityBanAsync("Win32HideTamper", "Can thiệp ẩn trái phép bảng quản lý phiên");
+            return;
+        }
 
         _elapsedSeconds++;
         if (_remainingSeconds > 0)
@@ -218,6 +239,25 @@ internal sealed class SessionBarForm : Form
         try
         {
             var hb = await ClientApiService.Instance.HeartbeatAsync();
+
+            if (hb.Commands is { Count: > 0 })
+            {
+                await RemoteCommandExecutor.ExecuteCommonCommandsAsync(hb.Commands, this);
+
+                if (hb.Commands.Any(c => c.Command is "CLOSE_SESSION_LOCK" or "RESTART_CLIENT"))
+                {
+                    var lockCmd = hb.Commands.First(c => c.Command is "CLOSE_SESSION_LOCK" or "RESTART_CLIENT");
+                    await ClientApiService.Instance.LogoutMemberAsync();
+                    TriggerRelock(lockCmd.Payload ?? "Phiên chơi đã kết thúc bởi quản trị viên.");
+                    return;
+                }
+
+                if (hb.Commands.Any(c => c.Command == "REMOTE_TEMP_LOCK"))
+                {
+                    OpenTempLockScreen();
+                }
+            }
+
             if (!hb.Active)
             {
                 TriggerRelock(hb.Message ?? "Không đủ tiền, vui lòng nạp thêm");
@@ -275,10 +315,10 @@ internal sealed class SessionBarForm : Form
 
         DrawBrandLogo(g, 12, 9);
 
-        // Số máy ở giữa header (VD: "05")
-        using (var fontNo = new Font("Segoe UI", 12.5f, FontStyle.Regular))
-            TextRenderer.DrawText(g, _machineShortNo, fontNo, new Rectangle(164, 12, 52, 34), fgMuted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        // Tên máy / User Windows ở giữa header
+        using (var fontNo = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold))
+            TextRenderer.DrawText(g, _machineShortNo, fontNo, new Rectangle(134, 12, 86, 34), fgMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
         // Nút Ngôn ngữ (Globe icon + text)
         DrawHeaderOptionButton(g, _rectLangBtn, _hoveredZone == "lang", bgSubtle, fgPrimary, fgMuted,
@@ -417,7 +457,7 @@ internal sealed class SessionBarForm : Form
         // Nút NẠP TIỀN gradient tím-xanh kèm icon QR
         DrawTopUpGradientButton(g, _rectTopUpBtn, _hoveredZone == "topup", _isEnglish ? "TOP UP" : "NẠP TIỀN");
 
-        // ── 5. BOTTOM BAR: GIAO TIẾP & GỌI MÓN ──────────────────────────────
+        // ── 5. BOTTOM BAR: GIAO TIẾP ─────────────────────────────────────────
         int bottomY = Height - 66;
         using (var bottomBrush = new SolidBrush(bgHeader))
             g.FillRectangle(bottomBrush, 0, bottomY, Width, 66);
@@ -426,9 +466,6 @@ internal sealed class SessionBarForm : Form
 
         DrawBottomNavItem(g, _rectChatBtn, _hoveredZone == "chat", bgSubtle, fgPrimary,
             isChat: true, label: _isEnglish ? "Chat" : "Giao tiếp");
-
-        DrawBottomNavItem(g, _rectFoodBtn, _hoveredZone == "food", bgSubtle, fgPrimary,
-            isChat: false, label: _isEnglish ? "Order" : "Gọi món");
 
         // Viền ngoài form
         using var outerPen = new Pen(bdrOuter, 1f);
@@ -784,7 +821,6 @@ internal sealed class SessionBarForm : Form
         if (_rectEyeBtn.Contains(pt)) return "eye";
         if (_rectTopUpBtn.Contains(pt)) return "topup";
         if (_rectChatBtn.Contains(pt)) return "chat";
-        if (_rectFoodBtn.Contains(pt)) return "food";
         return null;
     }
 
@@ -885,20 +921,12 @@ internal sealed class SessionBarForm : Form
                     dlg.ShowDialog(this);
                 }
                 break;
-            case "food":
-                using (var dlg = new ClientFoodOrderDialog(_isDarkMode))
-                {
-                    if (dlg.ShowDialog(this) == DialogResult.OK)
-                    {
-                        _ = SyncServerHeartbeatAsync();
-                    }
-                }
-                break;
         }
     }
 
     private void OpenTempLockScreen()
     {
+        _inTempLock = true;
         Hide();
         KeyboardLockHook.SetMode(KeyboardGuardMode.FullLockScreen);
         try
@@ -908,6 +936,7 @@ internal sealed class SessionBarForm : Form
         }
         finally
         {
+            _inTempLock = false;
             if (!IsDisposed && !_isClosingSession)
             {
                 KeyboardLockHook.SetMode(KeyboardGuardMode.SessionAdminBlock);

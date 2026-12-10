@@ -74,6 +74,29 @@ public static class CafeShopSchemaInitializer
         if (connection.State != ConnectionState.Open)
             await connection.OpenAsync();
         await EnsureColumnAsync(connection, "cafe_shops", "activated_at", "DATETIME NULL");
+        await EnsureColumnAsync(connection, "workstations", "note", "VARCHAR(255) NULL");
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE `workstations` MODIFY `machine_code` VARCHAR(64) NOT NULL");
+
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            CREATE TABLE IF NOT EXISTS prepaid_cards (
+                id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                cafe_shop_id INT NOT NULL,
+                serial_code VARCHAR(32) NOT NULL,
+                pin_code VARCHAR(32) NOT NULL,
+                amount DECIMAL(12,2) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'UNUSED',
+                used_by_user_id INT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                used_at DATETIME NULL,
+                UNIQUE KEY ix_prepaid_cards_serial_code (serial_code),
+                UNIQUE KEY ix_prepaid_cards_pin_code (pin_code),
+                INDEX ix_prepaid_cards_cafe_shop_id (cafe_shop_id),
+                CONSTRAINT fk_prepaid_cards_cafe_shops
+                    FOREIGN KEY (cafe_shop_id) REFERENCES cafe_shops(id)
+                    ON DELETE CASCADE
+            )
+            """);
 
         await using var findLegacyShop = connection.CreateCommand();
         findLegacyShop.CommandText =

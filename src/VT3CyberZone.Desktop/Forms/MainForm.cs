@@ -36,6 +36,12 @@ public class MainForm : Form
     private DataGridView dgvMachines = null!;
     private DataGridView dgvMembers = null!;
     private DataGridView dgvTransactions = null!;
+    private DataGridView dgvSystemLogs = null!;
+    private DataGridView dgvMachineGroups = null!;
+    private DataGridView dgvPrepaidCards = null!;
+    private Label lblPrepaidCardsSummary = null!;
+    private int _totalMembersCount;
+    private int _lastRightClickedRowIndex = -1;
     private TextBox txtMemberSearch = null!;
     private ComboBox cboMemberGroup = null!;
     private Label lblMembersTotal = null!;
@@ -433,10 +439,11 @@ public class MainForm : Form
         btnDropdown.Click += (s, e) =>
         {
             var cms = new ContextMenuStrip();
-            cms.Items.Add("💳 Giao dịch trực tuyến VIP", null, (_, _) => OpenOnlineTransactions());
+            cms.Items.Add("🖥️ Phân khu & Giá nhóm máy", null, (_, _) => SwitchTab(4));
+            cms.Items.Add("👑 Nhóm & Hạng hội viên", null, (_, _) => SwitchTab(5));
             cms.Items.Add(new ToolStripSeparator());
-            cms.Items.Add("⚙️ Cấu hình hệ thống", null, (_, _) => MessageBox.Show("Cấu hình hệ thống V-T3 CyberZone", "Cài đặt"));
-            cms.Items.Add("📊 Báo cáo ca làm", null, (_, _) => OpenReportDialog());
+            cms.Items.Add("📊 Báo cáo doanh thu & ca làm", null, (_, _) => OpenReportDialog());
+            cms.Items.Add("💳 Giao dịch trực tuyến VIP", null, (_, _) => OpenOnlineTransactions());
             cms.Show(btnDropdown, 0, btnDropdown.Height);
         };
         pnlActionBanner.Controls.Add(btnDropdown);
@@ -491,6 +498,18 @@ public class MainForm : Form
         else if (index == 1)
         {
             _ = LoadMembersAsync();
+        }
+        else if (index == 2)
+        {
+            _ = LoadSystemLogsAsync();
+        }
+        else if (index == 4)
+        {
+            _ = LoadMachineGroupsAsync();
+        }
+        else if (index == 6)
+        {
+            _ = LoadPrepaidCardsAsync();
         }
         else if (index == 0)
         {
@@ -1215,6 +1234,9 @@ public class MainForm : Form
                     member.Status == "ACTIVE" ? "Hoạt động" : "Đã khóa");
             }
 
+            _totalMembersCount = result.Total;
+            UpdateStatusBarMetrics();
+
             if (selectedGroup == "Tài khoản")
             {
                 lblMembersTotal.Text = $"Tổng tài khoản: {result.Total}";
@@ -1317,16 +1339,30 @@ public class MainForm : Form
             });
         }
 
-        object[][] logs =
-        [
-            ["11:00:15", "SVIP-07",    "Đăng nhập phiên chơi hội viên 0345767374", "INFO", "admin_vt3"],
-            ["10:55:02", "STADIUM-3",  "Mất tín hiệu Heartbeat từ CSM Client (Cảnh báo)", "WARNING", "System"],
-            ["10:48:20", "SVIP-15",    "Máy trạm ngắt kết nối mạng LAN", "ERROR", "System"],
-            ["10:38:59", "STADIUM-8",  "Mở máy trả trước nạp 50,000 đ", "INFO", "thungan_ca1"],
-            ["09:36:53", "STADIUM-10", "Khách hàng kết thúc phiên chơi và thanh toán", "INFO", "thungan_ca1"]
-        ];
-        foreach (var l in logs) dgv.Rows.Add(l);
+        dgvSystemLogs = dgv;
         pnlSystemLogsView.Controls.Add(dgv);
+    }
+
+    private async Task LoadSystemLogsAsync()
+    {
+        try
+        {
+            var logs = await ApiClient.Instance.GetSystemLogsAsync();
+            dgvSystemLogs.Rows.Clear();
+            foreach (var l in logs)
+            {
+                dgvSystemLogs.Rows.Add(
+                    l.Timestamp.ToString("dd/MM HH:mm:ss"),
+                    l.Source,
+                    l.Message,
+                    l.Level,
+                    l.Operator);
+            }
+        }
+        catch
+        {
+            // Giữ bảng hiện tại nếu mất kết nối tạm thời
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1709,15 +1745,29 @@ public class MainForm : Form
             });
         }
 
-        object[][] groups =
-        [
-            ["THI ĐẤU", "20,000 đ/giờ", "10 máy", "Core i7 14700K | RTX 4070 Ti | Màn hình 360Hz 27 inch | Bàn phím cơ Quang học"],
-            ["VIP",     "15,000 đ/giờ", "25 máy", "Core i5 13400F | RTX 4060 | Màn hình 240Hz 27 inch cong | Ghế công thái học"],
-            ["SVIP",    "18,000 đ/giờ", "14 máy", "Core i7 13700F | RTX 4060 Ti | Màn hình 280Hz Fast IPS | Phòng riêng chống ồn"],
-            ["STANDARD","10,000 đ/giờ", "15 máy", "Core i3 12100F | GTX 1660 Super | Màn hình 165Hz 24 inch"]
-        ];
-        foreach (var g in groups) dgv.Rows.Add(g);
+        dgvMachineGroups = dgv;
         pnlMachineGroupsView.Controls.Add(dgv);
+    }
+
+    private async Task LoadMachineGroupsAsync()
+    {
+        try
+        {
+            var groups = await ApiClient.Instance.GetMachineGroupsAsync();
+            dgvMachineGroups.Rows.Clear();
+            foreach (var g in groups)
+            {
+                dgvMachineGroups.Rows.Add(
+                    g.GroupName,
+                    $"{g.HourlyRate:N0} đ/giờ",
+                    $"{g.WorkstationCount} máy",
+                    g.Specs ?? "Cấu hình tiêu chuẩn V-T3 CyberZone");
+            }
+        }
+        catch
+        {
+            // Ignore temporary network error
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1908,20 +1958,24 @@ public class MainForm : Form
             Cursor = Cursors.Hand
         };
         btnNewCard.FlatAppearance.BorderSize = 0;
-        btnNewCard.Click += (s, e) =>
+        btnNewCard.Click += async (s, e) =>
         {
-            MessageBox.Show("Chức năng tạo lô thẻ nạp trả trước đang sẵn sàng kết nối máy in nhiệt.",
-                "Xuất thẻ nạp", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using var form = new CreatePrepaidCardsForm();
+            if (form.ShowDialog(this) == DialogResult.OK)
+            {
+                await LoadPrepaidCardsAsync();
+            }
         };
 
         var lblCardSummary = new Label
         {
-            Text = "💳 Tổng số: 4 thẻ (3 chưa nạp, 1 đã nạp) | Mã hóa PIN an toàn 128-bit",
+            Text = "💳 Đang tải danh sách thẻ nạp...",
             Font = new Font("Segoe UI", 9f),
             ForeColor = Color.FromArgb(71, 85, 105),
             AutoSize = true,
             Location = new Point(170, 13)
         };
+        lblPrepaidCardsSummary = lblCardSummary;
         toolbar.Controls.AddRange([btnNewCard, lblCardSummary]);
 
         var dgv = new DataGridView
@@ -1981,14 +2035,7 @@ public class MainForm : Form
             });
         }
 
-        object[][] cards =
-        [
-            ["VT3-CARD-00129", "8374-9182-4412", "50,000 đ",  "Đã nạp", "14/11/2026 10:15"],
-            ["VT3-CARD-00130", "1928-3847-5591", "20,000 đ",  "Chưa nạp", "14/11/2026 10:30"],
-            ["VT3-CARD-00131", "5512-8839-1123", "100,000 đ", "Chưa nạp", "14/11/2026 10:45"],
-            ["VT3-CARD-00132", "9912-3344-7788", "200,000 đ", "Chưa nạp", "14/11/2026 11:00"]
-        ];
-        foreach (var c in cards) dgv.Rows.Add(c);
+        dgvPrepaidCards = dgv;
 
         dgv.CellPainting += (s, e) =>
         {
@@ -2053,6 +2100,34 @@ public class MainForm : Form
         dgv.BringToFront();
     }
 
+    private async Task LoadPrepaidCardsAsync()
+    {
+        try
+        {
+            var cards = await ApiClient.Instance.GetPrepaidCardsAsync();
+            dgvPrepaidCards.Rows.Clear();
+            int unusedCount = 0;
+            int usedCount = 0;
+            foreach (var c in cards)
+            {
+                bool isUnused = string.Equals(c.Status, "UNUSED", StringComparison.OrdinalIgnoreCase);
+                if (isUnused) unusedCount++; else usedCount++;
+
+                dgvPrepaidCards.Rows.Add(
+                    c.SerialCode,
+                    c.PinCode,
+                    $"{c.Amount:N0} đ",
+                    isUnused ? "Chưa nạp" : $"Đã nạp ({c.UsedByUsername ?? "HV"})",
+                    c.CreatedAt.ToString("dd/MM/yyyy HH:mm"));
+            }
+            lblPrepaidCardsSummary.Text = $"💳 Tổng số: {cards.Count} thẻ ({unusedCount} chưa nạp, {usedCount} đã nạp) | Hội viên có thể nhập mã PIN trực tiếp tại máy khách";
+        }
+        catch
+        {
+            lblPrepaidCardsSummary.Text = "💳 Không tải được danh sách thẻ nạp từ Server.";
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // 11. TAB 7: VIEW QUẢN LÝ ỨNG DỤNG (Games & Apps Launcher)
     // ─────────────────────────────────────────────────────────────────────────
@@ -2110,17 +2185,6 @@ public class MainForm : Form
             });
         }
 
-        object[][] games =
-        [
-            ["Liên Minh Huyền Thoại (LoL)", "MOBA", "14.22.1", "Đã cập nhật (Mới nhất)", "42 lượt"],
-            ["PUBG: BATTLEGROUNDS",         "Battle Royale", "32.1.0", "Đã cập nhật", "28 lượt"],
-            ["Valorant",                   "FPS", "9.09", "Đã cập nhật", "35 lượt"],
-            ["Counter-Strike 2 (CS2)",     "FPS", "1.40.2.1", "Đã cập nhật", "31 lượt"],
-            ["EA Sports FC Online (FO4)",  "Thể thao", "Live Update", "Đã cập nhật", "25 lượt"],
-            ["Steam Client",               "Nền tảng", "Latest", "Đã cập nhật", "48 lượt"],
-            ["Discord Voice",              "Giao tiếp", "Latest", "Đã cập nhật", "45 lượt"]
-        ];
-        foreach (var gm in games) dgv.Rows.Add(gm);
         pnlAppsView.Controls.Add(dgv);
     }
 
@@ -2129,22 +2193,70 @@ public class MainForm : Form
     // ─────────────────────────────────────────────────────────────────────────
     private void BuildContextMenu()
     {
-        cmsMachine = new ContextMenuStrip { Font = new Font("Segoe UI", 9f) };
-        cmsMachine.Items.Add(CreateContextItem("open", "▶  Mở máy / Tính giờ", OpenSelectedMachine));
-        cmsMachine.Items.Add(CreateContextItem("open-member", "👤  Mở máy bằng tài khoản hội viên", OpenSelectedMachine));
-        cmsMachine.Items.Add(CreateContextItem("open-admin", "🛡️  Mở máy quyền Admin / Bảo trì", OpenSelectedMachine));
-        cmsMachine.Items.Add(CreateContextItem("reserve", "📅  Đặt trước máy", () => MessageBox.Show("Đang mở chức năng đặt trước máy trạm...", "Đặt trước", MessageBoxButtons.OK, MessageBoxIcon.Information)));
-        cmsMachine.Items.Add(CreateContextItem("close", "⏹  Đóng phiên máy", CloseSelectedSession));
-        cmsMachine.Items.Add(CreateContextItem("topup", "💰  Nạp tiền vào tài khoản", OpenTopUpDialog));
-        cmsMachine.Items.Add(CreateContextItem("service", "🛎️  Gọi dịch vụ Bar & Bếp", OpenServiceDialog));
-        cmsMachine.Items.Add(CreateContextItem("transfer", "🔄  Chuyển máy trạm", TransferMachine));
-        cmsMachine.Items.Add(CreateContextItem("lock", "🔒  Khóa máy trạm", LockWorkstation));
-        cmsMachine.Items.Add(CreateContextItem("message", "💬  Gửi tin nhắn đến máy trạm...", SendMessageToMachine));
-        cmsMachine.Items.Add(CreateContextItem("combo", "🎫  Đổi gói cước / Combo", () => MessageBox.Show("Chọn gói cước hoặc Combo cho phiên đang chơi.", "Đổi gói cước", MessageBoxButtons.OK, MessageBoxIcon.Information)));
+        cmsMachine = new ContextMenuStrip
+        {
+            Font = new Font("Segoe UI", 9.25f),
+            ShowImageMargin = true
+        };
+
+        // 1. Nạp tiền
+        var itemTopUp = CreateContextItem("topup", "Nạp tiền", OpenTopUpDialog);
+        cmsMachine.Items.Add(itemTopUp);
         cmsMachine.Items.Add(new ToolStripSeparator());
-        cmsMachine.Items.Add(CreateContextItem("shutdown", "⚡  Tắt máy trạm", ShutdownWorkstation));
-        cmsMachine.Items.Add(CreateContextItem("restart", "🔁  Khởi động lại máy", RestartWorkstation));
-        cmsMachine.Items.Add(CreateContextItem("details", "📋  Xem chi tiết thông số máy", ShowMachineDetails));
+
+        // 2. Điều khiển máy trạm ▸
+        var itemControl = new ToolStripMenuItem("Điều khiển máy trạm") { Tag = "control-group" };
+        itemControl.DropDownItems.Add(CreateContextItem("ctrl-open", "Mở máy / Tính giờ", OpenSelectedMachine));
+        itemControl.DropDownItems.Add(CreateContextItem("ctrl-close", "Đóng phiên / Tính tiền", CloseSelectedSession));
+        itemControl.DropDownItems.Add(CreateContextItem("ctrl-transfer", "Chuyển máy trạm...", TransferMachine));
+        itemControl.DropDownItems.Add(new ToolStripSeparator());
+        itemControl.DropDownItems.Add(CreateContextItem("ctrl-unlock", "Mở khóa bảo trì (Đưa về Sẵn sàng)", UnlockSelectedWorkstation));
+        cmsMachine.Items.Add(itemControl);
+
+        // 3. Giao tiếp
+        var itemChat = CreateContextItem("chat", "Giao tiếp", OpenWorkstationChat);
+        itemChat.Image = WorkstationContextIcons.CreateChatBubbleIcon();
+        cmsMachine.Items.Add(itemChat);
+
+        // 4. Ghi chú
+        var itemNote = CreateContextItem("note", "Ghi chú", EditWorkstationNote);
+        itemNote.Image = WorkstationContextIcons.CreateNoteIcon();
+        cmsMachine.Items.Add(itemNote);
+
+        cmsMachine.Items.Add(new ToolStripSeparator());
+
+        // 5. Hiển thị máy trạm ▸
+        var itemDisplay = new ToolStripMenuItem("Hiển thị máy trạm") { Tag = "display-group" };
+        itemDisplay.DropDownItems.Add(CreateContextItem("disp-screen", "Xem màn hình máy trạm", ViewWorkstationScreen));
+        itemDisplay.DropDownItems.Add(CreateContextItem("disp-popup", "Gửi thông báo lên màn hình...", SendMessageToMachine));
+        itemDisplay.DropDownItems.Add(CreateContextItem("disp-details", "Xem chi tiết thông số máy", ShowMachineDetails));
+        cmsMachine.Items.Add(itemDisplay);
+
+        cmsMachine.Items.Add(new ToolStripSeparator());
+
+        // 6. Khóa máy trạm
+        var itemLock = CreateContextItem("lock", "Khóa máy trạm", LockWorkstation);
+        itemLock.Image = WorkstationContextIcons.CreateMonitorLockIcon();
+        cmsMachine.Items.Add(itemLock);
+
+        // 7. Khởi động lại ▸
+        var itemRestart = new ToolStripMenuItem("Khởi động lại") { Tag = "restart-group" };
+        itemRestart.DropDownItems.Add(CreateContextItem("rst-client", "Khởi động lại màn hình khóa Client", RestartClientLockOnSelected));
+        itemRestart.DropDownItems.Add(CreateContextItem("rst-win", "Khởi động lại Windows máy trạm", RestartWorkstation));
+        cmsMachine.Items.Add(itemRestart);
+
+        // 8. Tắt máy ▸
+        var itemShutdown = new ToolStripMenuItem("Tắt máy") { Tag = "shutdown-group" };
+        itemShutdown.DropDownItems.Add(CreateContextItem("shut-session", "Đóng phiên & Khóa màn hình máy", CloseSelectedSession));
+        itemShutdown.DropDownItems.Add(CreateContextItem("shut-win", "Tắt nguồn Windows máy trạm", ShutdownWorkstation));
+        cmsMachine.Items.Add(itemShutdown);
+
+        // 9. Đóng tất cả ứng dụng trên... ▸
+        var itemCloseApps = new ToolStripMenuItem("Đóng tất cả ứng dụng trên...") { Tag = "closeapps-group" };
+        itemCloseApps.DropDownItems.Add(CreateContextItem("apps-selected", "Máy trạm đang chọn", CloseAppsOnSelectedWorkstation));
+        itemCloseApps.DropDownItems.Add(CreateContextItem("apps-all", "Tất cả máy trạm trong phòng", CloseAppsOnAllWorkstations));
+        cmsMachine.Items.Add(itemCloseApps);
+
         cmsMachine.Opening += CmsMachine_Opening;
     }
 
@@ -2158,74 +2270,52 @@ public class MainForm : Form
 
     private void CmsMachine_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        bool hasSession = dgvMachines.SelectedRows.Count > 0
-            && dgvMachines.SelectedRows[0].Cells["colStatus"].Value?.ToString() == "Đang sử dụng";
-
-        var contextKeys = new HashSet<string>(hasSession
-            ? ["close", "topup", "lock", "message"]
-            : ["open", "open-member", "open-admin", "reserve"]);
-
-        foreach (ToolStripItem item in cmsMachine.Items)
+        if (dgvMachines.SelectedRows.Count == 0 || _lastRightClickedRowIndex < 0)
         {
-            if (item is ToolStripSeparator)
-            {
-                item.Visible = true;
-                continue;
-            }
-
-            var key = item.Tag?.ToString();
-            item.Visible = key == "shutdown" || key == "restart" || (!hasSession && key == "details")
-                || contextKeys.Contains(key ?? "");
+            e.Cancel = true;
+            return;
         }
 
-        NormalizeContextSeparators();
-    }
+        var row = dgvMachines.SelectedRows[0];
+        bool hasSession = row.Cells["colStatus"].Value?.ToString() == "Đang sử dụng";
+        bool isMaintenance = row.Cells["colStatus"].Value?.ToString() == "Cảnh báo";
 
-    private void NormalizeContextSeparators()
-    {
-        for (int i = 0; i < cmsMachine.Items.Count; i++)
+        if (cmsMachine.Items.OfType<ToolStripMenuItem>().FirstOrDefault(i => i.Tag?.ToString() == "control-group") is { } ctrlGroup)
         {
-            var separator = cmsMachine.Items[i] as ToolStripSeparator;
-            if (separator is null) continue;
-
-            bool hasVisibleBefore = false;
-            for (int j = i - 1; j >= 0 && !hasVisibleBefore; j--)
-                hasVisibleBefore = cmsMachine.Items[j].Visible;
-
-            bool hasVisibleAfter = false;
-            for (int j = i + 1; j < cmsMachine.Items.Count && !hasVisibleAfter; j++)
-                hasVisibleAfter = cmsMachine.Items[j].Visible;
-
-            separator.Visible = hasVisibleBefore && hasVisibleAfter;
+            foreach (ToolStripItem sub in ctrlGroup.DropDownItems)
+            {
+                switch (sub.Tag?.ToString())
+                {
+                    case "ctrl-open": sub.Enabled = !hasSession; break;
+                    case "ctrl-close": sub.Enabled = hasSession; break;
+                    case "ctrl-transfer": sub.Enabled = hasSession; break;
+                    case "ctrl-unlock": sub.Enabled = isMaintenance || row.Cells["colStatus"].Value?.ToString() == "Mất kết nối"; break;
+                }
+            }
         }
 
-        ToolStripSeparator? previousSeparator = null;
-        for (int i = 0; i < cmsMachine.Items.Count; i++)
+        if (cmsMachine.Items.OfType<ToolStripMenuItem>().FirstOrDefault(i => i.Tag?.ToString() == "shutdown-group") is { } shutGroup)
         {
-            if (cmsMachine.Items[i] is not ToolStripSeparator separator)
+            foreach (ToolStripItem sub in shutGroup.DropDownItems)
             {
-                previousSeparator = null;
-                continue;
+                if (sub.Tag?.ToString() == "shut-session")
+                    sub.Enabled = hasSession;
             }
-
-            if (!separator.Visible)
-                continue;
-
-            if (previousSeparator is not null)
-                previousSeparator.Visible = false;
-            previousSeparator = separator;
         }
     }
 
     private void DgvMachines_MouseDown(object? sender, MouseEventArgs e)
     {
+        var hit = dgvMachines.HitTest(e.X, e.Y);
         if (e.Button == MouseButtons.Right)
         {
-            var hit = dgvMachines.HitTest(e.X, e.Y);
+            _lastRightClickedRowIndex = hit.RowIndex;
             if (hit.RowIndex >= 0)
             {
                 dgvMachines.ClearSelection();
                 dgvMachines.Rows[hit.RowIndex].Selected = true;
+                int colIdx = hit.ColumnIndex >= 0 ? hit.ColumnIndex : 0;
+                dgvMachines.CurrentCell = dgvMachines.Rows[hit.RowIndex].Cells[colIdx];
             }
         }
     }
@@ -2251,7 +2341,7 @@ public class MainForm : Form
 
         lblStatusLeft = new ToolStripStatusLabel
         {
-            Text = $"F1: Hỗ trợ | {DateTime.Now:dd.MM.yyyy} | HỘ KINH DOANH | Phone: 0762****240 | Email: k****@gmail.com",
+            Text = $"F1: Hỗ trợ | {DateTime.Now:dd.MM.yyyy HH:mm:ss} | V-T3 CYBERZONE | Quản lý trực: {_currentUser}",
             ForeColor = Color.FromArgb(60, 70, 85),
             TextAlign = ContentAlignment.MiddleLeft,
             Spring = true
@@ -2259,7 +2349,7 @@ public class MainForm : Form
 
         lblStatusRight = new ToolStripStatusLabel
         {
-            Text = "Số thành viên:367   Số máy trạm:49   Đang sử dụng:24   Bán điện:0   Mất kết nối:25   Tỉ lệ:48%",
+            Text = "Số thành viên:0   Số máy trạm:0   Đang sử dụng:0   Sẵn sàng:0   Mất kết nối:0   Tỉ lệ:0%",
             ForeColor = Color.FromArgb(40, 50, 65),
             Font = new Font("Segoe UI Semibold", 8.75f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleRight
@@ -2311,9 +2401,9 @@ public class MainForm : Form
                     DateTime.Now.ToString("dd-MMM-yyyy"),
                     "2.1.4",
                     workstation.GroupName,
-                    ""
+                    workstation.Note ?? ""
                 });
-                dgvMachines.Rows[rowIndex].Tag = new WorkstationSelection(workstation.Id, session?.SessionId ?? 0);
+                dgvMachines.Rows[rowIndex].Tag = new WorkstationSelection(workstation.Id, session?.SessionId ?? 0, workstation.HourlyRate);
             }
 
             if (dgvMachines.Rows.Count > 0)
@@ -2418,9 +2508,9 @@ public class MainForm : Form
                 DateTime.Now.ToString("dd-MMM-yyyy"),
                 "2.1.4",
                 workstation.GroupName,
-                ""
+                workstation.Note ?? ""
             });
-            dgvMachines.Rows[rowIndex].Tag = new WorkstationSelection(workstation.Id, session?.SessionId ?? 0);
+            dgvMachines.Rows[rowIndex].Tag = new WorkstationSelection(workstation.Id, session?.SessionId ?? 0, workstation.HourlyRate);
             if (selectedWsId.HasValue && workstation.Id == selectedWsId.Value)
             {
                 rowToSelect = rowIndex;
@@ -2470,7 +2560,7 @@ public class MainForm : Form
         label.Text = value.ToString();
     }
 
-    private sealed record WorkstationSelection(int WorkstationId, int SessionId);
+    private sealed record WorkstationSelection(int WorkstationId, int SessionId, decimal HourlyRate = 10_000m);
 
     private void UpdateStatusBarMetrics()
     {
@@ -2490,10 +2580,10 @@ public class MainForm : Form
         double rate = total > 0 ? (double)inUse / total * 100.0 : 0;
 
         lblStatusRight.Text =
-            $"Số thành viên:367   " +
+            $"Số thành viên:{_totalMembersCount}   " +
             $"Số máy trạm:{total}   " +
             $"Đang sử dụng:{inUse}   " +
-            $"Bán điện:0   " +
+            $"Sẵn sàng:{ready}   " +
             $"Mất kết nối:{disconnected}   " +
             $"Tỉ lệ:{rate:0}%";
     }
@@ -2506,7 +2596,7 @@ public class MainForm : Form
         timerClock = new System.Windows.Forms.Timer { Interval = 1_000 };
         timerClock.Tick += (s, e) =>
         {
-            lblStatusLeft.Text = $"F1: Hỗ trợ | {DateTime.Now:dd.MM.yyyy} | HỘ KINH DOANH | Phone: 0762****240 | Email: k****@gmail.com";
+            lblStatusLeft.Text = $"F1: Hỗ trợ | {DateTime.Now:dd.MM.yyyy HH:mm:ss} | V-T3 CYBERZONE | Quản lý trực: {_currentUser}";
 
             // Đếm thời gian trực tiếp từng giây trên bảng Máy trạm đồng bộ với Máy Khách
             foreach (DataGridViewRow row in dgvMachines.Rows)
@@ -2576,7 +2666,9 @@ public class MainForm : Form
             return;
         }
 
-        decimal rate = group.Contains("THI ĐẤU") ? 20000m : group.Contains("VIP") ? 15000m : 10000m;
+        decimal rate = workSelection.HourlyRate > 0
+            ? workSelection.HourlyRate
+            : (group.Contains("THI ĐẤU") ? 20000m : group.Contains("VIP") ? 15000m : 10000m);
         using var form = new OpenMachineForm(name, group, rate, machineId);
         if (form.ShowDialog(this) == DialogResult.OK)
         {
@@ -2694,11 +2786,105 @@ public class MainForm : Form
         }
     }
 
-    private void TransferMachine()
+    private async void TransferMachine()
     {
         if (dgvMachines.SelectedRows.Count == 0) return;
-        var name = dgvMachines.SelectedRows[0].Cells["colName"].Value;
-        MessageBox.Show($"Chọn máy đích để chuyển phiên hoạt động từ [{name}]...", "Chuyển máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.SessionId <= 0)
+        {
+            MessageBox.Show($"Máy [{name}] hiện không có phiên chơi đang hoạt động để chuyển.", "Chuyển máy", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            var allMachines = await ApiClient.Instance.GetWorkstationsAsync();
+            var available = allMachines
+                .Where(w => w.Id != workSelection.WorkstationId && w.CurrentSession is null && w.Status != "MAINTENANCE")
+                .ToList();
+
+            if (available.Count == 0)
+            {
+                MessageBox.Show("Hiện không còn máy trạm nào trống để chuyển sang!", "Hết máy trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var dlg = new TransferWorkstationForm(workSelection.SessionId, name, available);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                await RefreshWorkstationsListAsync();
+                UpdateStatusBarMetrics();
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không tải được danh sách máy trống: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void OpenWorkstationChat()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        var machineCode = row.Cells["colName"].Value?.ToString() ?? "";
+        var memberName = row.Cells["colUser"].Value?.ToString();
+        using var form = new WorkstationChatForm(workSelection.WorkstationId, machineCode, memberName);
+        form.ShowDialog(this);
+    }
+
+    private async void EditWorkstationNote()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        var machineCode = row.Cells["colName"].Value?.ToString() ?? "";
+        var curNote = row.Cells["colNote"].Value?.ToString();
+        using var form = new WorkstationNoteForm(workSelection.WorkstationId, machineCode, curNote);
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            row.Cells["colNote"].Value = form.SavedNote;
+            await RefreshWorkstationsListAsync();
+        }
+    }
+
+    private void ViewWorkstationScreen()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        var machineCode = row.Cells["colName"].Value?.ToString() ?? "";
+        using var viewer = new WorkstationScreenViewerForm(workSelection.WorkstationId, machineCode);
+        viewer.ShowDialog(this);
+    }
+
+    private async void UnlockSelectedWorkstation()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        try
+        {
+            await ApiClient.Instance.UnlockWorkstationAsync(workSelection.WorkstationId);
+            await RefreshWorkstationsListAsync();
+            UpdateStatusBarMetrics();
+            MessageBox.Show($"Đã mở khóa và đặt máy [{name}] về trạng thái Sẵn sàng.", "Mở khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không thể mở khóa máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private async void LockWorkstation()
@@ -2707,11 +2893,12 @@ public class MainForm : Form
         var row = dgvMachines.SelectedRows[0];
         var name = row.Cells["colName"].Value?.ToString() ?? "";
         var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
 
         if (workSelection.SessionId > 0)
         {
             var confirm = MessageBox.Show(
-                $"Xác nhận khóa máy [{name}] và kết thúc phiên chơi hiện tại?",
+                $"Gửi lệnh tạm khóa màn hình máy [{name}] từ xa?\n(Hội viên phải nhập lại mật khẩu tài khoản để tiếp tục sử dụng.)",
                 "Khóa máy trạm",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -2719,29 +2906,54 @@ public class MainForm : Form
 
             try
             {
-                await ApiClient.Instance.CloseSessionAsync(workSelection.SessionId);
-                await RefreshWorkstationsListAsync();
-                UpdateStatusBarMetrics();
-                MessageBox.Show($"Đã gửi lệnh khóa màn hình và kết thúc phiên cho máy [{name}].", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ApiClient.Instance.RemoteTempLockWorkstationAsync(workSelection.WorkstationId);
+                MessageBox.Show($"Đã gửi lệnh khóa màn hình tới máy [{name}].", "Khóa máy trạm", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Không thể khóa máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
-        else if (workSelection.WorkstationId > 0)
+        else
         {
+            var confirm = MessageBox.Show(
+                $"Chuyển máy [{name}] sang trạng thái khóa bảo trì (không cho đăng nhập)?",
+                "Khóa bảo trì máy trạm",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
             try
             {
                 await ApiClient.Instance.UpdateWorkstationStatusAsync(workSelection.WorkstationId, "MAINTENANCE");
                 await RefreshWorkstationsListAsync();
                 UpdateStatusBarMetrics();
-                MessageBox.Show($"Đã chuyển máy [{name}] sang trạng thái khóa bảo trì.", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show($"Đã khóa bảo trì máy [{name}].", "Khóa máy", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Không thể khóa máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+    }
+
+    private async void RestartClientLockOnSelected()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        try
+        {
+            var res = await ApiClient.Instance.SendWorkstationCommandAsync(workSelection.WorkstationId, "RESTART_CLIENT", "Thu ngân đã đặt lại phiên màn hình khóa.");
+            await RefreshWorkstationsListAsync();
+            MessageBox.Show(res.Message, "Khởi động lại Client", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không gửi được lệnh: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -2749,21 +2961,31 @@ public class MainForm : Form
     {
         if (dgvMachines.SelectedRows.Count == 0) return;
         var row = dgvMachines.SelectedRows[0];
-        var name = row.Cells["colName"].Value;
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
         var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
         if (workSelection.WorkstationId <= 0) return;
 
-        var res = MessageBox.Show($"Đặt máy [{name}] về trạng thái OFFLINE (tắt nguồn)?", "Tắt máy", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        var res = MessageBox.Show(
+            $"Xác nhận gửi lệnh TẮT NGUỒN WINDOWS từ xa tới máy [{name}]?",
+            "Tắt máy trạm",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
         if (res != DialogResult.Yes) return;
 
         try
         {
-            await ApiClient.Instance.UpdateWorkstationStatusAsync(workSelection.WorkstationId, "OFFLINE");
+            if (workSelection.SessionId > 0)
+            {
+                await ApiClient.Instance.CloseSessionAsync(workSelection.SessionId);
+            }
+            var cmdRes = await ApiClient.Instance.SendWorkstationCommandAsync(workSelection.WorkstationId, "SHUTDOWN_WINDOWS");
             await RefreshWorkstationsListAsync();
+            UpdateStatusBarMetrics();
+            MessageBox.Show(cmdRes.Message, "Tắt máy trạm", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Không thể cập nhật trạng thái máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Không thể gửi lệnh tắt máy: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -2771,17 +2993,26 @@ public class MainForm : Form
     {
         if (dgvMachines.SelectedRows.Count == 0) return;
         var row = dgvMachines.SelectedRows[0];
-        var name = row.Cells["colName"].Value;
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
         var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
         if (workSelection.WorkstationId <= 0) return;
 
-        var res = MessageBox.Show($"Xác nhận đặt máy [{name}] về trạng thái khởi động lại (OFFLINE)?", "Khởi động lại", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        var res = MessageBox.Show(
+            $"Xác nhận gửi lệnh KHỞI ĐỘNG LẠI WINDOWS từ xa tới máy [{name}]?",
+            "Khởi động lại máy trạm",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
         if (res != DialogResult.Yes) return;
 
         try
         {
+            if (workSelection.SessionId > 0)
+            {
+                await ApiClient.Instance.CloseSessionAsync(workSelection.SessionId);
+            }
             await ApiClient.Instance.RestartWorkstationAsync(workSelection.WorkstationId);
             await RefreshWorkstationsListAsync();
+            UpdateStatusBarMetrics();
             MessageBox.Show($"Đã gửi lệnh khởi động lại máy [{name}].", "Khởi động lại", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -2790,11 +3021,72 @@ public class MainForm : Form
         }
     }
 
-    private void SendMessageToMachine()
+    private async void CloseAppsOnSelectedWorkstation()
     {
         if (dgvMachines.SelectedRows.Count == 0) return;
-        var name = dgvMachines.SelectedRows[0].Cells["colName"].Value;
-        MessageBox.Show($"Nhập nội dung thông báo gửi đến máy [{name}]:\n[V-T3 CyberZone thông báo: Quý khách còn 15 phút, vui lòng nạp thêm giờ chơi]", "Gửi thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        var confirm = MessageBox.Show(
+            $"Đóng tất cả ứng dụng đang chạy trên máy [{name}]?",
+            "Đóng ứng dụng",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (confirm != DialogResult.Yes) return;
+
+        try
+        {
+            var res = await ApiClient.Instance.SendWorkstationCommandAsync(workSelection.WorkstationId, "CLOSE_ALL_APPS");
+            MessageBox.Show(res.Message, "Đóng ứng dụng", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không thể gửi lệnh: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async void CloseAppsOnAllWorkstations()
+    {
+        var confirm = MessageBox.Show(
+            "Xác nhận đóng tất cả ứng dụng đang mở trên TOÀN BỘ máy trạm trong phòng?",
+            "Đóng ứng dụng toàn phòng",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
+        if (confirm != DialogResult.Yes) return;
+
+        try
+        {
+            var res = await ApiClient.Instance.SendCommandToAllWorkstationsAsync("CLOSE_ALL_APPS");
+            MessageBox.Show(res.Message, "Đóng ứng dụng toàn phòng", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không thể gửi lệnh: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async void SendMessageToMachine()
+    {
+        if (dgvMachines.SelectedRows.Count == 0) return;
+        var row = dgvMachines.SelectedRows[0];
+        var name = row.Cells["colName"].Value?.ToString() ?? "";
+        var workSelection = row.Tag as WorkstationSelection ?? new WorkstationSelection(0, 0);
+        if (workSelection.WorkstationId <= 0) return;
+
+        using var dlg = new SendPopupMessageForm(name);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            var res = await ApiClient.Instance.SendWorkstationCommandAsync(workSelection.WorkstationId, "POPUP_MESSAGE", dlg.MessageText);
+            MessageBox.Show(res.Message, "Gửi thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Không gửi được thông báo: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void ShowMachineDetails()

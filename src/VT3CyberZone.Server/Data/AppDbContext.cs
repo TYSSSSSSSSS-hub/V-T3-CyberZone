@@ -20,6 +20,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<PrepaidCard> PrepaidCards => Set<PrepaidCard>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -166,6 +167,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
              .WithMany(i => i.Recipes)
              .HasForeignKey(r => r.IngredientId)
              .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // PrepaidCard
+        modelBuilder.Entity<PrepaidCard>(e =>
+        {
+            e.HasIndex(c => c.SerialCode).IsUnique();
+            e.HasIndex(c => c.PinCode).IsUnique();
+            e.Property(c => c.Amount).HasPrecision(12, 2);
+            e.Property(c => c.Status).HasConversion<string>();
+            e.HasOne(c => c.CafeShop)
+             .WithMany()
+             .HasForeignKey(c => c.CafeShopId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(c => c.UsedByUser)
+             .WithMany()
+             .HasForeignKey(c => c.UsedByUserId)
+             .OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

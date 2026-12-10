@@ -140,20 +140,11 @@ internal sealed class ClientApiService
             authenticated: true);
     }
 
-    public Task<List<ClientCategoryMenuDto>> GetFoodMenuAsync()
-        => SendAsync<List<ClientCategoryMenuDto>>(HttpMethod.Get, "api/client/menu", authenticated: true);
-
-    public Task<ClientPlaceOrderResult> PlaceFoodOrderAsync(string paymentMethod, string? note, List<ClientOrderItemDto> items)
-        => SendAsync<ClientPlaceOrderResult>(
+    public Task<ClientRedeemCardResult> RedeemPrepaidCardAsync(string pinCode)
+        => SendAsync<ClientRedeemCardResult>(
             HttpMethod.Post,
-            "api/client/orders",
-            new
-            {
-                WorkstationId = CurrentSession?.WorkstationId ?? 0,
-                PaymentMethod = paymentMethod,
-                Note = note,
-                Items = items
-            },
+            "api/client/redeem-card",
+            new { PinCode = pinCode },
             authenticated: true);
 
     public Task<List<ClientChatMessageDto>> GetChatMessagesAsync()
@@ -168,6 +159,57 @@ internal sealed class ClientApiService
             $"api/client/chat?machineCode={Uri.EscapeDataString(MachineCode)}",
             new { Message = message },
             authenticated: true);
+
+    public async Task UploadScreenshotAsync(string base64Jpeg)
+    {
+        await SendAsync<JsonElement>(
+            HttpMethod.Post,
+            "api/client/screenshot",
+            new { MachineCode, Base64Jpeg = base64Jpeg },
+            authenticated: false);
+    }
+
+    public async Task<ClientSecurityBanResult> ReportSecurityViolationAndBanAsync(
+        string detectedTool,
+        string reason,
+        int? overrideSessionId = null)
+    {
+        var sessionId = overrideSessionId ?? CurrentSession?.SessionId;
+        bool useAuth = !string.IsNullOrWhiteSpace(_token);
+        try
+        {
+            var res = await SendAsync<ClientSecurityBanResult>(
+                HttpMethod.Post,
+                "api/client/security-ban",
+                new
+                {
+                    MachineCode,
+                    SessionId = sessionId,
+                    DetectedTool = detectedTool,
+                    Reason = reason
+                },
+                authenticated: useAuth);
+            ClearSession();
+            return res;
+        }
+        catch
+        {
+            // Fallback anonymous report nếu JWT đã hết hạn
+            var res = await SendAsync<ClientSecurityBanResult>(
+                HttpMethod.Post,
+                "api/client/security-ban",
+                new
+                {
+                    MachineCode,
+                    SessionId = sessionId,
+                    DetectedTool = detectedTool,
+                    Reason = reason
+                },
+                authenticated: false);
+            ClearSession();
+            return res;
+        }
+    }
 
     public async Task<bool> VerifyAdminExitAsync(string username, string password)
     {
@@ -275,21 +317,23 @@ internal sealed class ClientApiService
                 return NormalizeMachineCode(raw);
         }
 
-        return NormalizeMachineCode(Environment.MachineName);
+        // Mặc định lấy tên User Windows của người dùng trên máy khách
+        var winUser = Environment.UserName;
+        return NormalizeMachineCode(!string.IsNullOrWhiteSpace(winUser) ? winUser : Environment.MachineName);
     }
 
     private static string NormalizeMachineCode(string raw)
     {
         var cleaned = new string((raw ?? string.Empty)
             .Trim()
-            .ToUpperInvariant()
-            .Where(c => char.IsLetterOrDigit(c) || c is '-' or '_')
-            .ToArray());
+            .Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or ' ')
+            .ToArray())
+            .Trim();
 
         if (string.IsNullOrWhiteSpace(cleaned))
-            cleaned = "VT3-CLIENT01";
+            cleaned = "WindowsUser";
 
-        return cleaned.Length <= 20 ? cleaned : cleaned[..20];
+        return cleaned.Length <= 50 ? cleaned : cleaned[..50];
     }
 
     private static string? DetectLocalIpv4()
@@ -328,12 +372,15 @@ internal sealed class ClientApiException(HttpStatusCode statusCode, string messa
     public HttpStatusCode StatusCode { get; } = statusCode;
 }
 
+internal sealed record RemoteClientCommandDto(int Id, string Command, string? Payload, DateTime CreatedAt);
+
 internal sealed record ClientMachineInfo(
     int WorkstationId,
     string MachineCode,
     string GroupName,
     decimal HourlyRate,
-    string Status);
+    string Status,
+    List<RemoteClientCommandDto>? Commands = null);
 
 internal sealed record ClientSessionState(
     string Token,
@@ -361,12 +408,10 @@ internal sealed record ClientHeartbeatResult(
     decimal RemainingBalance,
     int ElapsedSeconds,
     int RemainingSeconds,
-    decimal HourlyRate);
+    decimal HourlyRate,
+    List<RemoteClientCommandDto>? Commands = null);
 
 internal sealed record AdminExitResult(bool Allowed);
-
-internal sealed record ClientProductItemDto(int Id, string Name, decimal Price);
-internal sealed record ClientCategoryMenuDto(int Id, string Name, List<ClientProductItemDto> Products);
-internal sealed record ClientOrderItemDto(int ProductId, int Quantity);
-internal sealed record ClientPlaceOrderResult(string OrderCode, decimal TotalAmount, decimal RemainingBalance, string Message);
-internal sealed record ClientChatMessageDto(int Id, string MachineCode, string Sender, string Text, DateTime SentAt);
+internal sealed record ClientRedeemCardResult(decimal NewBalance, string TransCode, string Message);
+internal sealed record ClientChatMessageDto(int Id, string MachineCode, string Sender, bool IsFromStaff, string Text, DateTime SentAt);
+internal sealed record ClientSecurityBanResult(bool AccountDeleted, string? DeletedUsername, string Message);

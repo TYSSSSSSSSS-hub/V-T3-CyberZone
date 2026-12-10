@@ -7,6 +7,7 @@ public class Workstation
     public int GroupId { get; set; }
     public string? IpAddress { get; set; }
     public WorkstationStatus Status { get; set; } = WorkstationStatus.OFFLINE;
+    public string? Note { get; set; }
 
     // Navigation
     public MachineGroup Group { get; set; } = null!;

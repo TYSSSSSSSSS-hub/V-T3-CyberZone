@@ -152,7 +152,7 @@ internal sealed class LockScreenForm : Form
         _btnLogin.MouseEnter += (_, _) => _btnLogin.BackColor = Color.FromArgb(10, 112, 225);
         _btnLogin.MouseLeave += (_, _) => _btnLogin.BackColor = AccentBlue;
 
-        _pnlAlert.Bounds = new Rectangle(42, 360, 356, 52);
+        _pnlAlert.Bounds = new Rectangle(32, 354, 376, 62);
         _pnlAlert.BackColor = Color.FromArgb(65, 22, 30);
         _pnlAlert.Visible = false;
         _pnlAlert.Paint += (s, e) =>
@@ -240,6 +240,7 @@ internal sealed class LockScreenForm : Form
         base.OnShown(e);
         LayoutControls();
         KeyboardLockHook.Enable();
+        AntiCheatGuard.ViolationDetected += OnSecurityViolationDetected;
         _clockTimer.Start();
         _pingTimer.Start();
         Activate();
@@ -310,10 +311,31 @@ internal sealed class LockScreenForm : Form
             return;
         }
 
+        AntiCheatGuard.ViolationDetected -= OnSecurityViolationDetected;
         _clockTimer.Stop();
         _pingTimer.Stop();
         KeyboardLockHook.Disable();
         base.OnFormClosing(e);
+    }
+
+    private void OnSecurityViolationDetected(SecurityViolationEvent ev)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                if (!Visible) Show();
+                TopMost = true;
+                Activate();
+                ShowAlert(ev.ServerMessage, isWarning: false);
+            });
+        }
+        catch
+        {
+            // Ignore invoke errors during shutdown
+        }
     }
 
     private async Task RegisterMachineQuietlyAsync()
@@ -326,6 +348,11 @@ internal sealed class LockScreenForm : Form
                 _lblMachineInfo.Text = $"🖥️ MÁY TRẠM: {info.MachineCode}  ({info.GroupName} — {info.HourlyRate:N0} đ/giờ)";
                 _lblServerStatus.ForeColor = Color.FromArgb(115, 230, 160);
                 _lblServerStatus.Text = $"● Đã kết nối máy chủ ({ClientApiService.Instance.ServerUrl})";
+
+                if (info.Commands is { Count: > 0 })
+                {
+                    await RemoteCommandExecutor.ExecuteCommonCommandsAsync(info.Commands, this);
+                }
             }
         }
         catch

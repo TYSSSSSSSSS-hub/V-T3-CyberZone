@@ -152,6 +152,79 @@ internal sealed class ApiClient
             $"api/workstations/{workstationId}/restart",
             null);
 
+    public Task<WorkstationNoteResponse> UpdateWorkstationNoteAsync(int workstationId, string? note)
+        => SendAsync<WorkstationNoteResponse>(
+            HttpMethod.Patch,
+            $"api/workstations/{workstationId}/note",
+            new { Note = note });
+
+    public Task<WorkstationCommandResponse> SendWorkstationCommandAsync(int workstationId, string command, string? payload = null)
+        => SendAsync<WorkstationCommandResponse>(
+            HttpMethod.Post,
+            $"api/workstations/{workstationId}/command",
+            new { Command = command, Payload = payload });
+
+    public Task<WorkstationBulkCommandResponse> SendCommandToAllWorkstationsAsync(string command, string? payload = null)
+        => SendAsync<WorkstationBulkCommandResponse>(
+            HttpMethod.Post,
+            "api/workstations/command-all",
+            new { Command = command, Payload = payload });
+
+    public Task<WorkstationStatusResponse> RemoteTempLockWorkstationAsync(int workstationId)
+        => SendAsync<WorkstationStatusResponse>(
+            HttpMethod.Post,
+            $"api/workstations/{workstationId}/lock",
+            null);
+
+    public Task<WorkstationStatusResponse> UnlockWorkstationAsync(int workstationId)
+        => SendAsync<WorkstationStatusResponse>(
+            HttpMethod.Post,
+            $"api/workstations/{workstationId}/unlock",
+            null);
+
+    public Task<List<WorkstationChatMessageDto>> GetWorkstationChatAsync(int workstationId)
+        => SendAsync<List<WorkstationChatMessageDto>>(
+            HttpMethod.Get,
+            $"api/workstations/{workstationId}/chat");
+
+    public Task<WorkstationChatMessageDto> SendWorkstationChatAsync(int workstationId, string message)
+        => SendAsync<WorkstationChatMessageDto>(
+            HttpMethod.Post,
+            $"api/workstations/{workstationId}/chat",
+            new { Message = message });
+
+    public Task<WorkstationScreenshotDto> GetWorkstationScreenshotAsync(int workstationId)
+        => SendAsync<WorkstationScreenshotDto>(
+            HttpMethod.Get,
+            $"api/workstations/{workstationId}/screenshot");
+
+    public Task<TransferSessionResponse> TransferSessionAsync(int sessionId, int targetWorkstationId)
+        => SendAsync<TransferSessionResponse>(
+            HttpMethod.Post,
+            $"api/sessions/{sessionId}/transfer",
+            new { TargetWorkstationId = targetWorkstationId });
+
+    public Task<List<MachineGroupSummaryDto>> GetMachineGroupsAsync()
+        => SendAsync<List<MachineGroupSummaryDto>>(HttpMethod.Get, "api/machine-groups");
+
+    public Task<List<PrepaidCardDto>> GetPrepaidCardsAsync()
+        => SendAsync<List<PrepaidCardDto>>(HttpMethod.Get, "api/prepaid-cards");
+
+    public Task<List<PrepaidCardDto>> CreatePrepaidCardsAsync(decimal amount, int quantity)
+        => SendAsync<List<PrepaidCardDto>>(
+            HttpMethod.Post,
+            "api/prepaid-cards",
+            new { Amount = amount, Quantity = quantity });
+
+    public Task<TopUpResponse> RedeemPrepaidCardAsync(string pinCode, string username)
+        => SendAsync<TopUpResponse>(
+            HttpMethod.Post,
+            "api/prepaid-cards/redeem",
+            new { PinCode = pinCode, Username = username });
+
+    public Task<List<SystemLogEntryDto>> GetSystemLogsAsync()
+        => SendAsync<List<SystemLogEntryDto>>(HttpMethod.Get, "api/system-logs");
+
     public void Logout()
     {
         _token = null;
@@ -247,7 +320,9 @@ internal sealed record WorkstationDto(
     decimal HourlyRate,
     string IpAddress,
     string Status,
-    ActiveSessionDto? CurrentSession);
+    ActiveSessionDto? CurrentSession,
+    string? Note = null,
+    bool IsClientOnline = false);
 internal sealed record ActiveSessionDto(
     int SessionId,
     string? MemberName,
@@ -301,3 +376,12 @@ internal sealed record TopUpRequest(decimal Amount, string? Note);
 internal sealed record TopUpResponse(decimal NewBalance, string TransCode, string Message);
 internal sealed record UpdateWorkstationStatusRequest(string Status);
 internal sealed record WorkstationStatusResponse(string Message, string Status);
+internal sealed record WorkstationNoteResponse(string Message, string Note);
+internal sealed record WorkstationCommandResponse(int CommandId, string MachineCode, bool IsClientOnline, string Message);
+internal sealed record WorkstationBulkCommandResponse(int Count, string Message);
+internal sealed record WorkstationChatMessageDto(int Id, string MachineCode, string Sender, bool IsFromStaff, string Text, DateTime SentAt);
+internal sealed record WorkstationScreenshotDto(string MachineCode, string Base64Jpeg, DateTime CapturedAt);
+internal sealed record TransferSessionResponse(int Id, string FromMachine, string ToMachine, string Message);
+internal sealed record MachineGroupSummaryDto(int Id, string GroupName, decimal HourlyRate, int WorkstationCount, string? Specs);
+internal sealed record PrepaidCardDto(int Id, string SerialCode, string PinCode, decimal Amount, string Status, string? UsedByUsername, DateTime CreatedAt, DateTime? UsedAt);
+internal sealed record SystemLogEntryDto(DateTime Timestamp, string Source, string Message, string Level, string Operator);

@@ -5,6 +5,7 @@ using VT3CyberZone.Server.Data;
 using VT3CyberZone.Server.DTOs;
 using VT3CyberZone.Server.Models;
 using VT3CyberZone.Server.Security;
+using VT3CyberZone.Server.Services;
 
 namespace VT3CyberZone.Server.Controllers;
 
@@ -85,6 +86,12 @@ public class UsageSessionsController(AppDbContext db) : ControllerBase
         workstation.Status = WorkstationStatus.IN_USE;
         await db.SaveChangesAsync();
 
+        WorkstationCommandCenter.AddLog(
+            workstation.MachineCode,
+            $"Mở phiên máy cho {member?.Username ?? "Khách vãng lai"}",
+            "INFO",
+            User.Identity?.Name ?? "Staff");
+
         return Ok(new OpenSessionResponse(
             session.Id,
             workstation.MachineCode,
@@ -164,12 +171,70 @@ public class UsageSessionsController(AppDbContext db) : ControllerBase
         session.Workstation.Status = WorkstationStatus.IDLE;
         await db.SaveChangesAsync();
 
+        WorkstationCommandCenter.EnqueueCommand(session.Workstation.MachineCode, "CLOSE_SESSION_LOCK", "Phiên chơi đã được đóng từ quầy thu ngân.");
+        WorkstationCommandCenter.AddLog(
+            session.Workstation.MachineCode,
+            $"Đóng phiên máy ({totalMinutes} phút — {totalCost:N0} đ)",
+            "INFO",
+            User.Identity?.Name ?? "Staff");
+
         return Ok(new CloseSessionResponse(
             session.Id,
             totalMinutes,
             totalCost,
             remainingBalance,
             transCode));
+    }
+
+    [HttpPost("{id:int}/transfer")]
+    [Authorize(Roles = "ADMIN,STAFF")]
+    public async Task<IActionResult> TransferSession(int id, [FromBody] TransferSessionRequest request)
+    {
+        var shopId = User.GetCafeShopId();
+        var session = await db.UsageSessions
+            .Include(s => s.User)
+            .Include(s => s.Workstation).ThenInclude(w => w.Group)
+            .FirstOrDefaultAsync(s => s.Id == id && s.Status == SessionStatus.ACTIVE && s.Workstation.Group.CafeShopId == shopId);
+
+        if (session is null)
+            return NotFound(new { message = "Không tìm thấy phiên đang hoạt động để chuyển máy." });
+
+        if (session.WorkstationId == request.TargetWorkstationId)
+            return BadRequest(new { message = "Máy đích trùng với máy hiện tại." });
+
+        var targetWs = await db.Workstations
+            .Include(w => w.Group)
+            .FirstOrDefaultAsync(w => w.Id == request.TargetWorkstationId && w.Group.CafeShopId == shopId);
+
+        if (targetWs is null)
+            return NotFound(new { message = "Không tìm thấy máy trạm đích." });
+
+        var targetBusy = await db.UsageSessions
+            .AnyAsync(s => s.WorkstationId == targetWs.Id && s.Status == SessionStatus.ACTIVE);
+        if (targetBusy || targetWs.Status == WorkstationStatus.MAINTENANCE)
+            return Conflict(new { message = $"Máy {targetWs.MachineCode} hiện đang có người dùng hoặc đang bảo trì." });
+
+        var oldMachineCode = session.Workstation.MachineCode;
+        session.Workstation.Status = WorkstationStatus.IDLE;
+        session.WorkstationId = targetWs.Id;
+        targetWs.Status = WorkstationStatus.IN_USE;
+
+        await db.SaveChangesAsync();
+
+        WorkstationCommandCenter.EnqueueCommand(oldMachineCode, "CLOSE_SESSION_LOCK", $"Phiên chơi đã được chuyển sang máy {targetWs.MachineCode}.");
+        WorkstationCommandCenter.AddLog(
+            oldMachineCode,
+            $"Chuyển phiên của [{session.User?.Username ?? "Khách"}] sang máy {targetWs.MachineCode}",
+            "INFO",
+            User.Identity?.Name ?? "Staff");
+
+        return Ok(new
+        {
+            session.Id,
+            fromMachine = oldMachineCode,
+            toMachine = targetWs.MachineCode,
+            message = $"Đã chuyển phiên từ {oldMachineCode} sang {targetWs.MachineCode} thành công!"
+        });
     }
 
     private int? GetCurrentStaffId()

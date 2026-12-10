@@ -84,7 +84,7 @@ internal sealed class MemberInfoDialog : Form
 }
 
 /// <summary>
-/// Khóa máy tạm thời khi hội viên rời chỗ (phiên vẫn giữ, mở lại bằng đúng mật khẩu tài khoản hội viên).
+/// Khóa máy tạm thời khi hội viên rời chỗ hoặc khi Thu ngân khóa màn hình từ xa.
 /// </summary>
 internal sealed class TempLockForm : Form
 {
@@ -220,13 +220,16 @@ internal sealed class TempLockForm : Form
 
 internal sealed class ClientTopUpDialog : Form
 {
+    private readonly TextBox _txtPin = new();
+    private readonly Button _btnRedeem = new();
+
     public ClientTopUpDialog(string username, string machineCode, bool dark)
     {
         Color bg = dark ? Color.FromArgb(24, 26, 32) : Color.White;
         Color fg = dark ? Color.FromArgb(242, 244, 248) : Color.FromArgb(24, 28, 36);
 
         Text = "Nạp tiền giờ chơi";
-        ClientSize = new Size(380, 250);
+        ClientSize = new Size(390, 295);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -238,17 +241,34 @@ internal sealed class ClientTopUpDialog : Form
 
         var lbl = new Label
         {
-            Text = $"💳 NẠP TIỀN TÀI KHOẢN [{username.ToUpperInvariant()}]\n\n" +
-                   $"• Máy đang ngồi: {machineCode}\n" +
-                   "• Vui lòng báo Thu ngân hoặc dùng mục 'Giao tiếp' để yêu cầu nạp thêm giờ chơi.\n" +
-                   "• Ngay khi Thu ngân nạp trên App Quản Lý, thời gian còn lại sẽ tự động cộng thêm vào bảng đếm giờ!",
-            Bounds = new Rectangle(20, 18, 340, 155)
+            Text = $"💳 NẠP TIỀN TÀI KHOẢN [{username.ToUpperInvariant()}] — {machineCode}\n\n" +
+                   "Cách 1: Nhập mã PIN thẻ nạp V-T3 mua tại quầy:",
+            Bounds = new Rectangle(20, 16, 350, 62)
+        };
+
+        _txtPin.Bounds = new Rectangle(20, 82, 230, 30);
+        _txtPin.Font = new Font("Consolas", 11f, FontStyle.Bold);
+        _txtPin.PlaceholderText = "XXXX-XXXX-XXXX";
+
+        _btnRedeem.Text = "Nạp thẻ PIN";
+        _btnRedeem.Bounds = new Rectangle(258, 80, 112, 32);
+        _btnRedeem.FlatStyle = FlatStyle.Flat;
+        _btnRedeem.BackColor = Color.FromArgb(22, 152, 85);
+        _btnRedeem.ForeColor = Color.White;
+        _btnRedeem.FlatAppearance.BorderSize = 0;
+        _btnRedeem.Click += BtnRedeem_Click;
+
+        var lblHint2 = new Label
+        {
+            Text = "Cách 2: Báo Thu ngân nạp trực tiếp tại quầy (hoặc nhắn qua mục Giao tiếp), thời gian chơi sẽ tự động cộng thêm ngay!",
+            Bounds = new Rectangle(20, 128, 350, 72),
+            ForeColor = dark ? Color.FromArgb(160, 170, 190) : Color.FromArgb(90, 100, 115)
         };
 
         var btnSync = new Button
         {
             Text = "🔄 Cập nhật số dư ngay",
-            Bounds = new Rectangle(20, 190, 210, 38),
+            Bounds = new Rectangle(20, 232, 220, 38),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(132, 30, 180),
             ForeColor = Color.White,
@@ -259,7 +279,7 @@ internal sealed class ClientTopUpDialog : Form
         var btnClose = new Button
         {
             Text = "Đóng",
-            Bounds = new Rectangle(245, 190, 115, 38),
+            Bounds = new Rectangle(252, 232, 118, 38),
             FlatStyle = FlatStyle.Flat,
             BackColor = dark ? Color.FromArgb(44, 48, 58) : Color.FromArgb(228, 232, 240),
             ForeColor = fg,
@@ -267,7 +287,33 @@ internal sealed class ClientTopUpDialog : Form
         };
         btnClose.FlatAppearance.BorderSize = 0;
 
-        Controls.AddRange([lbl, btnSync, btnClose]);
+        Controls.AddRange([lbl, _txtPin, _btnRedeem, lblHint2, btnSync, btnClose]);
+    }
+
+    private async void BtnRedeem_Click(object? sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_txtPin.Text))
+        {
+            MessageBox.Show(this, "Vui lòng nhập mã PIN trên thẻ nạp.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _btnRedeem.Enabled = false;
+        try
+        {
+            var res = await ClientApiService.Instance.RedeemPrepaidCardAsync(_txtPin.Text.Trim());
+            MessageBox.Show(this, $"{res.Message}\nSố dư mới: {res.NewBalance:N0} đ", "Nạp thẻ thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Không nạp được thẻ", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (!IsDisposed) _btnRedeem.Enabled = true;
+        }
     }
 }
 
@@ -276,6 +322,8 @@ internal sealed class ClientChatDialog : Form
     private readonly ListBox _lstMessages = new();
     private readonly TextBox _txtInput = new();
     private readonly Button _btnSend = new();
+    private readonly System.Windows.Forms.Timer _pollTimer = new() { Interval = 3000 };
+    private int _lastCount = -1;
 
     public ClientChatDialog(bool dark)
     {
@@ -283,7 +331,7 @@ internal sealed class ClientChatDialog : Form
         Color fg = dark ? Color.FromArgb(242, 244, 248) : Color.FromArgb(24, 28, 36);
 
         Text = "Giao tiếp với Quầy Thu Ngân";
-        ClientSize = new Size(400, 360);
+        ClientSize = new Size(410, 370);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -293,12 +341,12 @@ internal sealed class ClientChatDialog : Form
         ForeColor = fg;
         Font = new Font("Segoe UI", 9.5f);
 
-        _lstMessages.Bounds = new Rectangle(16, 16, 368, 276);
+        _lstMessages.Bounds = new Rectangle(16, 16, 378, 286);
         _lstMessages.BackColor = dark ? Color.FromArgb(16, 18, 22) : Color.FromArgb(246, 248, 252);
         _lstMessages.ForeColor = fg;
         _lstMessages.BorderStyle = BorderStyle.FixedSingle;
 
-        _txtInput.Bounds = new Rectangle(16, 306, 276, 32);
+        _txtInput.Bounds = new Rectangle(16, 316, 286, 32);
         _txtInput.PlaceholderText = "Nhập tin nhắn gửi thu ngân (VD: Cho nạp thêm 20k)...";
         _txtInput.KeyDown += (_, e) =>
         {
@@ -310,7 +358,7 @@ internal sealed class ClientChatDialog : Form
         };
 
         _btnSend.Text = "Gửi";
-        _btnSend.Bounds = new Rectangle(300, 304, 84, 34);
+        _btnSend.Bounds = new Rectangle(310, 314, 84, 34);
         _btnSend.FlatStyle = FlatStyle.Flat;
         _btnSend.BackColor = Color.FromArgb(34, 156, 242);
         _btnSend.ForeColor = Color.White;
@@ -318,7 +366,15 @@ internal sealed class ClientChatDialog : Form
         _btnSend.Click += BtnSend_Click;
 
         Controls.AddRange([_lstMessages, _txtInput, _btnSend]);
-        Shown += async (_, _) => await LoadHistoryAsync();
+
+        _pollTimer.Tick += async (_, _) => await LoadHistoryAsync();
+        Shown += async (_, _) =>
+        {
+            await LoadHistoryAsync();
+            _pollTimer.Start();
+            _txtInput.Focus();
+        };
+        FormClosing += (_, _) => _pollTimer.Stop();
     }
 
     private async Task LoadHistoryAsync()
@@ -326,6 +382,10 @@ internal sealed class ClientChatDialog : Form
         try
         {
             var items = await ClientApiService.Instance.GetChatMessagesAsync();
+            if (items.Count == _lastCount)
+                return;
+
+            _lastCount = items.Count;
             _lstMessages.Items.Clear();
             if (items.Count == 0)
             {
@@ -334,13 +394,14 @@ internal sealed class ClientChatDialog : Form
             }
             foreach (var m in items)
             {
-                _lstMessages.Items.Add($"[{m.SentAt:HH:mm}] {m.Sender}: {m.Text}");
+                _lstMessages.Items.Add($"[{m.SentAt:HH:mm:ss}] {m.Sender}: {m.Text}");
             }
             _lstMessages.TopIndex = _lstMessages.Items.Count - 1;
         }
         catch
         {
-            _lstMessages.Items.Add("[Hệ thống] Không tải được lịch sử trò chuyện.");
+            if (_lastCount < 0)
+                _lstMessages.Items.Add("[Hệ thống] Không tải được lịch sử trò chuyện.");
         }
     }
 
@@ -352,10 +413,10 @@ internal sealed class ClientChatDialog : Form
         _btnSend.Enabled = false;
         try
         {
-            var sent = await ClientApiService.Instance.SendChatMessageAsync(text);
-            _lstMessages.Items.Add($"[{sent.SentAt:HH:mm}] {sent.Sender}: {sent.Text}");
-            _lstMessages.TopIndex = _lstMessages.Items.Count - 1;
+            await ClientApiService.Instance.SendChatMessageAsync(text);
             _txtInput.Clear();
+            _lastCount = -1;
+            await LoadHistoryAsync();
             _txtInput.Focus();
         }
         catch (Exception ex)
@@ -365,164 +426,6 @@ internal sealed class ClientChatDialog : Form
         finally
         {
             if (!IsDisposed) _btnSend.Enabled = true;
-        }
-    }
-}
-
-internal sealed class ClientFoodOrderDialog : Form
-{
-    private readonly ListView _lvMenu = new();
-    private readonly ComboBox _cboPayMethod = new();
-    private readonly TextBox _txtNote = new();
-    private readonly Label _lblTotal = new();
-    private readonly Button _btnOrder = new();
-    private readonly Dictionary<int, (string Name, decimal Price, int Qty)> _cart = new();
-
-    public ClientFoodOrderDialog(bool dark)
-    {
-        Color bg = dark ? Color.FromArgb(24, 26, 32) : Color.White;
-        Color fg = dark ? Color.FromArgb(242, 244, 248) : Color.FromArgb(24, 28, 36);
-
-        Text = "Thực đơn V-T3 Food — Gọi món tại máy";
-        ClientSize = new Size(480, 440);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterParent;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        TopMost = true;
-        BackColor = bg;
-        ForeColor = fg;
-        Font = new Font("Segoe UI", 9.5f);
-
-        var lblHint = new Label
-        {
-            Text = "Nhấp đúp vào món để thêm (+1) vào giỏ hàng:",
-            Bounds = new Rectangle(16, 12, 448, 22)
-        };
-
-        _lvMenu.Bounds = new Rectangle(16, 38, 448, 240);
-        _lvMenu.View = View.Details;
-        _lvMenu.FullRowSelect = true;
-        _lvMenu.GridLines = true;
-        _lvMenu.Columns.Add("Tên món / Dịch vụ", 230);
-        _lvMenu.Columns.Add("Đơn giá", 105);
-        _lvMenu.Columns.Add("Số lượng chọn", 95);
-        _lvMenu.DoubleClick += LvMenu_DoubleClick;
-
-        Controls.Add(new Label { Text = "Thanh toán:", Bounds = new Rectangle(16, 292, 90, 24) });
-        _cboPayMethod.Bounds = new Rectangle(110, 289, 210, 28);
-        _cboPayMethod.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboPayMethod.Items.AddRange(["Tiền mặt tại máy", "Trừ tài khoản chính"]);
-        _cboPayMethod.SelectedIndex = 0;
-
-        var btnReset = new Button
-        {
-            Text = "Xóa chọn",
-            Bounds = new Rectangle(332, 288, 132, 28),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = dark ? Color.FromArgb(44, 48, 58) : Color.FromArgb(228, 232, 240),
-            ForeColor = fg
-        };
-        btnReset.FlatAppearance.BorderSize = 0;
-        btnReset.Click += (_, _) =>
-        {
-            _cart.Clear();
-            foreach (ListViewItem item in _lvMenu.Items)
-                item.SubItems[2].Text = "0";
-            UpdateTotal();
-        };
-
-        Controls.Add(new Label { Text = "Ghi chú:", Bounds = new Rectangle(16, 330, 90, 24) });
-        _txtNote.Bounds = new Rectangle(110, 328, 354, 26);
-        _txtNote.PlaceholderText = "VD: Ít đá, không hành...";
-
-        _lblTotal.Text = "Tổng cộng: 0 đ";
-        _lblTotal.Font = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold);
-        _lblTotal.Bounds = new Rectangle(16, 376, 260, 38);
-        _lblTotal.TextAlign = ContentAlignment.MiddleLeft;
-
-        _btnOrder.Text = "🛎️ Đặt món ngay";
-        _btnOrder.Bounds = new Rectangle(304, 376, 160, 40);
-        _btnOrder.FlatStyle = FlatStyle.Flat;
-        _btnOrder.BackColor = Color.FromArgb(26, 128, 214);
-        _btnOrder.ForeColor = Color.White;
-        _btnOrder.Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold);
-        _btnOrder.FlatAppearance.BorderSize = 0;
-        _btnOrder.Click += BtnOrder_Click;
-
-        Controls.AddRange([lblHint, _lvMenu, _cboPayMethod, btnReset, _txtNote, _lblTotal, _btnOrder]);
-        Shown += async (_, _) => await LoadMenuAsync();
-    }
-
-    private async Task LoadMenuAsync()
-    {
-        try
-        {
-            var cats = await ClientApiService.Instance.GetFoodMenuAsync();
-            _lvMenu.Items.Clear();
-            foreach (var c in cats)
-            {
-                var grp = new ListViewGroup(c.Name);
-                _lvMenu.Groups.Add(grp);
-                foreach (var p in c.Products)
-                {
-                    var item = new ListViewItem([p.Name, $"{p.Price:N0} đ", "0"]) { Group = grp, Tag = p };
-                    _lvMenu.Items.Add(item);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "Không tải được thực đơn: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    private void LvMenu_DoubleClick(object? sender, EventArgs e)
-    {
-        if (_lvMenu.SelectedItems.Count == 0) return;
-        var item = _lvMenu.SelectedItems[0];
-        if (item.Tag is not ClientProductItemDto p) return;
-
-        int nextQty = _cart.TryGetValue(p.Id, out var cur) ? cur.Qty + 1 : 1;
-        _cart[p.Id] = (p.Name, p.Price, nextQty);
-        item.SubItems[2].Text = nextQty.ToString();
-        UpdateTotal();
-    }
-
-    private void UpdateTotal()
-    {
-        decimal sum = _cart.Values.Sum(x => x.Price * x.Qty);
-        _lblTotal.Text = $"Tổng cộng: {sum:N0} đ";
-    }
-
-    private async void BtnOrder_Click(object? sender, EventArgs e)
-    {
-        var items = _cart.Where(kv => kv.Value.Qty > 0)
-            .Select(kv => new ClientOrderItemDto(kv.Key, kv.Value.Qty))
-            .ToList();
-
-        if (items.Count == 0)
-        {
-            MessageBox.Show(this, "Hãy nhấp đúp vào món muốn gọi để chọn số lượng.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        _btnOrder.Enabled = false;
-        try
-        {
-            string method = _cboPayMethod.SelectedIndex == 1 ? "ACCOUNT_BALANCE" : "CASH";
-            var res = await ClientApiService.Instance.PlaceFoodOrderAsync(method, _txtNote.Text, items);
-            MessageBox.Show(this, res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            DialogResult = DialogResult.OK;
-            Close();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Không đặt được món", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            if (!IsDisposed) _btnOrder.Enabled = true;
         }
     }
 }
